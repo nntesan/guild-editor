@@ -170,3 +170,27 @@ test('特殊な欄：役割の印・天気の頭・依頼主の住人:生業・�
   const tb = m.tableByName('requests');
   assert.ok(candidates(m, tb, '依頼主', m.spec(tb, '依頼主')).some(c => c.value === '住人:Farmer'));
 });
+
+test('判定の欄（判定1）：式の語は役割かスキルのキー（表の語も）、加点はスキル:数、表の今の値は全部通る', async () => {
+  const { checkCell, candidates } = await import('../js/columns.js');
+  const m = new Model(files);
+  const ck = (t, c, v) => { const tb = m.tableByName(t); return checkCell(m, tb, c, m.spec(tb, c), v); };
+  assert.deepEqual(ck('checks', '判定', 'Search|ReadPerson'), []);
+  assert.deepEqual(ck('checks', '判定', 'Nature|Lore+Travel'), []);
+  assert.ok(ck('checks', '判定', 'Search|Serch')[0].includes('Serch'));
+  assert.deepEqual(ck('requests', '判定', '戦い+Cover'), []);
+  assert.ok(ck('camp', '判定', '戦い').length);
+  assert.deepEqual(ck('quest_moves', '判定', '依頼'), []);
+  assert.deepEqual(ck('checks', '加点', 'Nature:2/Lore'), []);
+  assert.ok(ck('checks', '加点', 'Search').length);   // 役割は加点に書けない
+  const tb = m.tableByName('checks');
+  const cs = candidates(m, tb, '判定', m.spec(tb, '判定')).map(c => c.value);
+  assert.ok(cs.includes('Search') && cs.includes('Lore'));
+  for (const [t, cols] of [['checks', ['判定', '加点', '能力', '難しさ', '伸び']], ['requests', ['判定', '加点']], ['quest_moves', ['判定', '加点']], ['camp', ['判定', '加点']], ['basicjobs', ['判定', '加点']]]) {
+    const tbl = m.tableByName(t);
+    for (const r of rows(tbl.t)) for (const c of cols) {
+      const v = cellsByName(tbl.t, r)[c] ?? '';
+      assert.deepEqual(checkCell(m, tbl, c, m.spec(tbl, c), v), [], `${t} ${r.cells[0]} ${c}=${v}`);
+    }
+  }
+});
