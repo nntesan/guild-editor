@@ -140,3 +140,15 @@ dialog label.inline { margin-top: 8px; }
 .box.moved .movedrow { display: flex; gap: .6em; align-items: baseline; padding: .2em 0; }
 .box.moved .movedrow .lab { min-width: 5em; color: #6b5a3a; }
 .box.moved .go { text-align: left; }
+/* 数の欄が続く所：横に並べて折り返す */
+.numgrid { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.numgrid .cells { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.numgrid .field.compact { margin: 0; width: 6.2em; }
+.numgrid .field.compact .lab { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+.numgrid .field.compact .lab .badge { display: none; }
+.numgrid .field.compact .lab .keylabel { display: block; margin: 0; font-size: 12px; }
+.numgrid .field.compact .coldesc { display: none; }
+.numgrid .field.compact input { padding: 6px 6px; text-align: right; }
+.numgrid .field.compact .cellerr { font-size: 11px; }
+.numgrid .numdesc { margin-top: 6px; font-size: 13px; color: var(--sub); }
+.numgrid .numdesc div { margin: 2px 0; }

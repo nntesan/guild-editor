@@ -257,6 +257,7 @@ function renderDetail() {
 
   // 欄
   const textCol = (tb.kind === 'tx' || tb.kind === 'triggers') ? 'text' : null;
+  const fieldsFrom = kids.length;
   for (const h of t.header) {
     const big = h === textCol || h === 'memo' || h === '説明' || h === 'if';
     const raw = values[h] ?? '';
@@ -298,8 +299,22 @@ function renderDetail() {
       const refs = ws.model.refsIn(tb, h, raw);
       if (refs.length) field.append(el('div', { class: 'chips' }, refs.map(r => refChip(r))));
     }
+    if (spec?.type === '数' && h !== textCol) { field.dataset.num = h; field.dataset.desc = spec.desc ?? ''; input.inputMode = 'decimal'; }
     kids.push(field);
     if (h === textCol) kids.push(el('div', { id: 'reading-slot' }));
+  }
+  // 数の欄が3つ以上続く所は、小さな入力欄を横に並べて折り返す（一目で見て直せるように）
+  for (let i = fieldsFrom; i < kids.length; i++) {
+    let j = i;
+    while (j < kids.length && kids[j]?.dataset?.num) j++;
+    if (j - i >= 3) {
+      const run = kids.slice(i, j);
+      for (const f of run) { f.classList.add('compact'); const lab = f.querySelector('.lab'); if (f.dataset.desc) lab.title = f.dataset.desc; }
+      const descs = run.filter(f => f.dataset.desc).map(f => el('div', {}, el('b', { text: f.dataset.num }), '　' + f.dataset.desc));
+      const grid = el('div', { class: 'numgrid' }, el('div', { class: 'cells' }, run),
+        descs.length ? el('details', { class: 'numdesc', 'data-keep': 'numdesc:' + run[0].dataset.num }, el('summary', { text: '欄の説明' }), descs) : null);
+      kids.splice(i, j - i, grid);
+    }
   }
 
   // 使っている所（表の中の参照と、コードの索引 data/editor/index.json）
