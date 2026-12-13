@@ -30,3 +30,14 @@ GUILD_REPO=../guild node --test test/*.test.mjs
 ## 手元で開く
 
 https でなくても `localhost` なら動く：`npx serve .` などで開き、設定にトークンを貼る。
+
+## 使い始め（esan）
+
+1. **Pages**：このリポジトリの Settings → Pages → Build and deployment → Source「Deploy from a branch」、Branch `claude/project-thread-nd17qz`・`/ (root)` → Save。1〜2 分で `https://nntesan.github.io/guild-editor/` が開ける。
+2. **トークン**：GitHub 右上のアイコン → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token。
+   - Token name：`guild-editor-tablet`、Expiration：30 日ほど
+   - Repository access：Only select repositories → `nntesan/guild`
+   - Permissions → Repository permissions → **Contents：Read and write**（Metadata は自動で Read）
+   - Generate token → 出た `github_pat_…` を写す（この画面でしか見えない）
+3. **タブレット**：Chrome で URL を開く → ⚙ にトークンを貼って「しまう」→「取ってくる」。Chrome のメニューの「ホーム画面に追加」でアプリのように置ける。
+4. なくした・漏れたと思ったら、同じ画面でトークンを Delete すれば効かなくなる。
