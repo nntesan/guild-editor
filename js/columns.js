@@ -30,7 +30,14 @@ export function parseKind(kind, sep, desc) {
   const arg = i < 0 ? '' : k.slice(i + 1);
   const spec = { type, sep, desc, withValue, valueSep, raw: kind };
   // 「表:skills|Infamy|*」：表のキーに加えて、コードが知っている語（Infamy など）も入れられる
-  if (type === '表') { const [t0, ...extra] = arg.split('|'); const [tb, c] = t0.split('.'); spec.table = tb; spec.column = c ?? null; spec.extra = extra.filter(Boolean); }
+  // 「表:names@種類=Special」：その列がその値の行だけ
+  if (type === '表') {
+    const [t0, ...extra] = arg.split('|');
+    const [t1, filter] = t0.split('@');
+    const [tb, c] = t1.split('.');
+    spec.table = tb; spec.column = c ?? null; spec.extra = extra.filter(Boolean);
+    if (filter) { const [fc, fv] = filter.split('='); spec.filter = { column: fc, value: fv }; }
+  }
   if (type === '一覧') spec.list = arg.split('|').filter(Boolean);
   spec.strict = type === '表' || type === '一覧' || type === '旗' || type === '数' || type === '範囲' || type === '文id';
   spec.pick = !['文', 'キー', '数'].includes(type);
@@ -91,6 +98,7 @@ function tableCandidates(model, spec) {
       return out;
     }
     const kc = keyColumn(t);
+    const fi = spec.filter ? col(t, spec.filter.column) : -1;
     const nc = NAME_COLS.map(n => col(t, n)).find(i => i >= 0 && i !== kc);
     const dc = DESC_COLS.map(n => col(t, n)).find(i => i >= 0);
     const seen = new Set();
@@ -98,6 +106,7 @@ function tableCandidates(model, spec) {
     for (const l of rows(t)) {
       const v = (l.cells[kc] ?? '').trim();
       if (!v || seen.has(v)) continue;
+      if (fi >= 0 && (l.cells[fi] ?? '').trim() !== spec.filter.value) continue;
       seen.add(v);
       out.push({ value: v, label: nc !== undefined ? (l.cells[nc] ?? '').trim() : '', desc: dc !== undefined ? (l.cells[dc] ?? '').trim() : '' });
     }
@@ -138,7 +147,7 @@ export function checkCell(model, tb, column, spec, cell) {
 }
 
 function where(spec) {
-  if (spec.type === '表') return spec.column ? `${spec.table} の ${spec.column}` : `${spec.table} のキー`;
+  if (spec.type === '表') return (spec.column ? `${spec.table} の ${spec.column}` : `${spec.table} のキー`) + (spec.filter ? `（${spec.filter.column}＝${spec.filter.value}）` : '');
   if (spec.type === '一覧') return `決まった語（${spec.list.join('・')}）`;
   if (spec.type === '文id') return '文の表';
   return '候補';
