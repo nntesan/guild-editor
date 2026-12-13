@@ -1,5 +1,5 @@
 // 画面のファイルをしまい、電波がなくても開けるようにする。版を上げたら VERSION を変える。
-const VERSION = 'guild-editor-9';
+const VERSION = 'guild-editor-10';
 const FILES = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'icon.svg',
   'js/app.js', 'js/tsv.js', 'js/edits.js', 'js/model.js', 'js/check.js', 'js/sample.js', 'js/github.js', 'js/store.js', 'js/workspace.js', 'js/columns.js'];
 
@@ -13,7 +13,7 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (url.origin !== location.origin || e.request.method !== 'GET') return;
-  e.respondWith(fetch(e.request).then(r => {
+  e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(r => {   // no-cache：ブラウザの10分のしまいを飛ばして、新しい版を確かめる
     const copy = r.clone();
     caches.open(VERSION).then(c => c.put(e.request, copy));
     return r;
