@@ -160,3 +160,5 @@ dialog label.inline { margin-top: 8px; }
 .todobox input, .todobox textarea { border-color: #e0b050; }
 .todoacts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
 button.todo-make { margin-top: 6px; border-color: #e0b050; color: #e0b050; }
+.fxbox .go { display: block; width: 100%; text-align: left; margin: 4px 0; }
+.fxbox .go .hint { margin-top: 2px; }

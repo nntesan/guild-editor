@@ -208,3 +208,13 @@ test('宿題：todo.tsv の行が、その欄の宿題として引ける', () =>
   assert.equal(m.todoCount(goals, 'Wander'), 1);
   assert.equal(m.todo(goals, 'Wander', '生まれ'), null);
 });
+
+test('行列表：TipJar は油壺・油樽の reactions に、OilJar×Push には TipJar が出る', async () => {
+  const { effectsOf, sourcesOf } = await import('../js/acts.js');
+  const m = new Model(files);
+  const as = m.tableByName('act_sources');
+  const fx = effectsOf(m, as, m.line(as.path, 'TipJar'));
+  assert.deepEqual(fx.map(e => e.tag).sort(), ['OilBarrel', 'OilJar']);
+  const rt = m.tableByName('reactions');
+  assert.ok(sourcesOf(m, m.line(rt.path, 'OilJar_Push_0')).some(s => s.l.key === 'TipJar'));
+});

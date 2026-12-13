@@ -8,6 +8,7 @@ import { checkAll, checkRow } from './check.js';
 import { candidates, tokens, joinTokens, checkCell, keyColumn } from './columns.js';
 import { samples, sampleSource } from './sample.js';
 import { sameValues, editKey } from './edits.js';
+import { effectsOf, sourcesOf } from './acts.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, attrs = {}, ...kids) => {
@@ -253,6 +254,31 @@ function renderDetail() {
   const owner = tb.kind === 'tx' ? ws.model.textOwner?.get(id) : null;
   if (owner) kids.push(el('div', { class: 'box moved' }, el('h3', { text: 'この文の持ち主' }),
     el('button', { class: 'go', onclick: () => go(owner.path, owner.key), text: `${ws.model.table(owner.path).name} › ${owner.key} の「${owner.col}」` })));
+
+  // 行列表のつながり：行い → reactions（表B）・exceptions（表C）の結果、reactions → その作用を加える行い
+  if (['act_sources', 'spells', 'items'].includes(tb.name) && t.header.includes('作用') && (values['作用'] ?? '').trim()) {
+    const fx = effectsOf(ws.model, tb, l);
+    const nm = k => ws.model.keyLabels?.get(k) ? `${k} ${ws.model.keyLabels.get(k)}` : k;
+    const line = e => el('button', { class: 'go fx', onclick: () => go(e.tb.path, e.l.key) },
+      el('span', { class: 'badge', text: e.via === 'exceptions' ? '表C' : '表B' }),
+      ` ${nm(e.tag)}${e.act ? ' × ' + nm(e.act) + '（' + e.str + '）' : ''} → ${e.result || '（結果なし）'}`,
+      (() => { const tx = ws.model.rowText(e.tb, e.l, 'text'); return tx ? el('div', { class: 'hint', text: tx }) : null; })());
+    const targeted = (values['対象'] ?? '').trim();
+    const head = el('h3', { text: `この行いで起きること（${fx.length}）` });
+    const hint = el('div', { class: 'hint', text: targeted ? '対象の物に作用が当たったときの結果（reactions・exceptions）' : '作用が当たった相手・場が、そのタグを持っていたときの結果。タグがなければ作用のふつうの効き目だけ' });
+    if (!fx.length) kids.push(el('div', { class: 'box fxbox' }, head, el('div', { class: 'hint', text: 'reactions に合う行がない（作用のふつうの効き目だけ）' })));
+    else if (fx.length <= 6) kids.push(el('div', { class: 'box fxbox' }, head, hint, fx.map(line)));
+    else kids.push(el('details', { class: 'box fxbox', 'data-keep': 'fx' }, el('summary', { text: `この行いで起きること（タグ ${fx.length} 通り）` }), hint, fx.map(line)));
+  }
+  if (tb.name === 'reactions') {
+    const src = sourcesOf(ws.model, l);
+    const lab = r => { const n = ws.model.rowText(r.tb, r.l, 'name'); return `${r.tb.name} › ${r.l.key}${n ? ' ' + n : ''}（${r.str}）`; };
+    const btns = src.slice(0, 40).map(r => el('button', { class: 'go', onclick: () => go(r.tb.path, r.l.key), text: lab(r) }));
+    kids.push(el(src.length > 8 ? 'details' : 'div', { class: 'box fxbox', 'data-keep': 'src' },
+      el(src.length > 8 ? 'summary' : 'h3', { text: `この作用を加えるもの（${src.length}）` }),
+      src.length ? null : el('div', { class: 'hint', text: '行い・術・武器のどれも、この作用をこの強さで加えていない' }),
+      btns, src.length > 40 ? el('div', { class: 'hint', text: `ほか ${src.length - 40}` }) : null));
+  }
 
   // 宿題の表の行なら、宿題のある欄へ
   if (tb.name === 'editor/todo') {
