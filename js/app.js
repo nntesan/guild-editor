@@ -229,7 +229,7 @@ function renderDetail() {
 
   // 表の頭の注釈
   const notes = t.lines.filter(x => x.kind === 'note' && x.raw.trim().startsWith('#')).map(x => x.raw.trim().replace(/^#\s?/, ''));
-  if (notes.length) kids.push(el('details', { class: 'box' }, el('summary', { text: 'この表について（表の頭の注釈）' }), el('div', { class: 'tablenote', text: notes.join('\n') })));
+  if (notes.length) kids.push(el('details', { class: 'box', 'data-keep': 'note' }, el('summary', { text: 'この表について（表の頭の注釈）' }), el('div', { class: 'tablenote', text: notes.join('\n') })));
 
   // 揺れ（同じ id の行）
   if (tb.kind === 'tx') {
@@ -270,7 +270,7 @@ function renderDetail() {
     if (spec && spec.pick && h !== textCol) {
       field.append(pickerControl(tb, h, spec, raw, setValue));
       // 欄の値は札で見せ、手で書く枠は畳む
-      const hand = el('details', { class: 'hand' }, el('summary', { text: '手で書く' }), input);
+      const hand = el('details', { class: 'hand', 'data-keep': 'hand:' + h }, el('summary', { text: '手で書く' }), input);
       if (spec.type === '式' || spec.type === '範囲') hand.open = true;
       field.append(hand);
     } else field.append(input);
@@ -310,8 +310,32 @@ function renderDetail() {
   acts.append(el('button', { class: 'warn', onclick: () => removeRow(tb, l), text: '行を消す' }));
   kids.push(acts);
 
+  // 同じ行を描き直すときは、開いていた枠と、見ていた位置をそのままにする（直すたびに上へ戻らない）
+  const same = box.dataset.row === tb.path + '\n' + l.key;
+  const opened = same ? new Set([...box.querySelectorAll('details[data-keep]')].map(d => d.dataset.keep + (d.open ? ':open' : ':shut'))) : null;
+  const scrolls = same ? [box.scrollTop, document.scrollingElement?.scrollTop ?? 0, $('panes').scrollTop] : null;
   box.replaceChildren(...kids);
+  box.dataset.row = tb.path + '\n' + l.key;
+  if (same) {
+    for (const d of box.querySelectorAll('details[data-keep]')) {
+      if (opened.has(d.dataset.keep + ':open')) d.open = true;
+      else if (opened.has(d.dataset.keep + ':shut')) d.open = false;
+    }
+    box.scrollTop = scrolls[0];
+    if (document.scrollingElement) document.scrollingElement.scrollTop = scrolls[1];
+    $('panes').scrollTop = scrolls[2];
+  }
   if (textCol) renderReading(tb, l, tb.kind === 'tx' ? unescapeCell(values[textCol] ?? '') : values[textCol] ?? '');
+}
+
+/** 式から一つの語を外す（「A+B|C」から B を外すと「A|C」）。 */
+export function removeAtom(raw, start, end) {
+  let a = start, b = end;
+  if (a > 0 && '+|'.includes(raw[a - 1])) a--;
+  else if (b < raw.length && '+|'.includes(raw[b])) b++;
+  let out = raw.slice(0, a) + raw.slice(b);
+  for (let prev = ''; prev !== out;) { prev = out; out = out.replace(/\(\)/g, '').replace(/\(([+|])/g, '(').replace(/([+|])\)/g, ')').replace(/^[+|]|[+|]$/g, '').replace(/([+|])[+|]/g, '$1'); }
+  return out.trim();
 }
 
 function kindLabel(spec) {
@@ -328,6 +352,14 @@ function pickerControl(tb, h, spec, raw, setValue) {
   const toks = spec.type === '式' ? [] : tokens(spec, raw);
   const box = el('div', { class: 'chips picks' });
   const multi = !!spec.sep && spec.type !== '式';
+  // 式：語ごとに札を出し、× でその語を外す（前後の + | も一緒に）
+  if (spec.type === '式') for (const m of raw.matchAll(/!?[^+|!()]+/g)) {
+    const text = m[0].trim(); if (!text) continue;
+    const word = text.replace(/^!/, '').split(/[<>=:]/)[0];
+    box.append(el('span', { class: 'chip tok' },
+      el('button', { class: 'go', title: '飛ぶ', onclick: () => jumpTo(spec, word), text: text + (label.get(word) ? ' ' + label.get(word) : '') }),
+      el('button', { class: 'x', title: '外す', onclick: () => setValue(removeAtom(raw, m.index, m.index + m[0].length)), text: '×' })));
+  }
   for (const tk of toks) {
     const bad = spec.strict && known.size && checkCell(ws.model, tb, h, spec, tk.text).length > 0;
     const lab = label.get(tk.text) || label.get(tk.word);
