@@ -304,7 +304,7 @@ function renderDetail() {
   const acts = el('div', { class: 'actions' });
   const stI = col(t, 'state');
   if (stI >= 0) for (const s of ['仮', '確', '未使用']) if (values.state !== s) acts.append(el('button', { onclick: () => saveEdit(tb, l, { ...cellsByName(t, l), state: s }), text: `${s} にする` }));
-  if (tb.kind === 'tx') acts.append(el('button', { onclick: () => addVariant(tb, l), text: '揺れを足す' }));
+  acts.append(el('button', { onclick: () => duplicateRow(tb, l), text: '行を複製' }));
   acts.append(el('button', { onclick: () => addRow(tb, l), text: '下に行を足す' }));
   if (edit) acts.append(el('button', { onclick: () => revert(edit), text: '直しを取り消す' }));
   acts.append(el('button', { class: 'warn', onclick: () => removeRow(tb, l), text: '行を消す' }));
@@ -543,23 +543,27 @@ async function saveEdit(tb, l, mine) {
   afterEdit();
 }
 
-async function addVariant(tb, l) {
-  const id = (l.cells[0] ?? '').trim();
-  const sibs = rows(tb.t).filter(r => (r.cells[0] ?? '').trim() === id);
-  const last = sibs[sibs.length - 1];
+/** 行を複製する：どの列もそのまま写し、すぐ下に置く。文面の列（text・文）の頭に「copy:」を付ける。 */
+async function duplicateRow(tb, l) {
   const v = cellsByName(tb.t, l);
-  const mine = { ...v, text: v.text, weight: '', state: '仮' };
-  const key = `${id}#${sibs.length + 1}`;
-  await ws.edit({ path: tb.path, key, base: null, mine, after: last.key });
+  const mine = { ...v };
+  const textCol = ['text', '文'].find(h => h in mine);
+  if (textCol) mine[textCol] = 'copy:' + (mine[textCol] ?? '');
+  if ('state' in mine) mine.state = '仮';
+  if ('weight' in mine) mine.weight = '';
+  // 直しの鍵は表にない名前にする（すぐ下に入れると、同じ id の揺れの番号がずれるため）
+  const key = `${l.key}~copy${Date.now().toString(36)}`;
+  await ws.edit({ path: tb.path, key, base: null, mine, after: l.key });
   afterEdit();
-  go(tb.path, key, true);
+  const nl = rows(ws.model.table(tb.path).t).find(r => r.ek === key);
+  if (nl) go(tb.path, nl.key, true);
 }
 
 async function addRow(tb, l) {
   const id = prompt('新しい行の id（キー）', '');
   if (!id) return;
   const kc = tb.kind === 'data' ? keyColumn(tb.t) : 0;   // データの表は「キー」の列（names の 種類 のように最初の列でないことがある）
-  if (rows(tb.t).some(r => (r.cells[kc] ?? '').trim() === id.trim())) { alert('その id はもうある。揺れなら「揺れを足す」で'); return; }
+  if (rows(tb.t).some(r => (r.cells[kc] ?? '').trim() === id.trim())) { alert('その id はもうある。揺れなら、その行を開いて「行を複製」で'); return; }
   const mine = {};
   for (const h of tb.t.header) mine[h] = '';
   mine[tb.t.header[kc]] = id.trim();
