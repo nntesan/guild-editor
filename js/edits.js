@@ -46,8 +46,9 @@ export function applyEdits(t, edits) {
     } else if (line) {
       line.cells = cellsFromNames(t, e.mine, line.cells);
       line.dirty = true;
+      line.ek = e.key;   // この行の直しの鍵（キーの欄を変えても、同じ直しにまとめる）
     } else {
-      const nl = { kind: 'row', cells: cellsFromNames(t, e.mine, null), dirty: true, raw: '' };
+      const nl = { kind: 'row', cells: cellsFromNames(t, e.mine, null), dirty: true, raw: '', ek: e.key };
       let at = -1;
       if (e.after) at = t.lines.findIndex(l => l.kind === 'row' && l.key === e.after);
       if (at < 0) {
@@ -68,5 +69,8 @@ export function resolve(edit, theirs, choice) {
   if (choice === 'theirs') return null;
   return { ...edit, base: theirs };
 }
+
+/** 行の直しの鍵：直した行は直しを記録した時の鍵、ほかは行の鍵。 */
+export const editKey = l => l.ek ?? l.key;
 
 export { rows };

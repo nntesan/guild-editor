@@ -7,7 +7,7 @@ import { HOLE_RX, argKinds } from './model.js';
 import { checkAll, checkRow } from './check.js';
 import { candidates, tokens, joinTokens, checkCell, keyColumn } from './columns.js';
 import { samples, sampleSource } from './sample.js';
-import { sameValues } from './edits.js';
+import { sameValues, editKey } from './edits.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, attrs = {}, ...kids) => {
@@ -179,7 +179,7 @@ function renderRows() {
         ui.query ? el('span', { class: 'badge', text: tb.name }) : null,
         l.key,
         state ? el('span', { class: 'badge' + (state === '確' ? ' kaku' : ''), text: state }) : null,
-        edited.has(tb.path + '\u0000' + l.key) ? el('span', { class: 'dot edited', title: '直した' }) : null,
+        edited.has(tb.path + '\u0000' + editKey(l)) ? el('span', { class: 'dot edited', title: '直した' }) : null,
         ps.some(p => p.level === 'err') ? el('span', { class: 'dot err', title: '誤り' }) : ps.length ? el('span', { class: 'dot note', title: '気づき' }) : null),
       el('div', { class: 'tx', text: preview(tb, l) })));
   };
@@ -190,7 +190,7 @@ function renderRows() {
     for (const l of rows(tb.t)) {
       if (dictSet.has(tb.path + '\u0000' + l.key)) continue;
       if (st && (stI < 0 || l.cells[stI] !== st)) continue;
-      if (onlyEdited && !edited.has(tb.path + '\u0000' + l.key)) continue;
+      if (onlyEdited && !edited.has(tb.path + '\u0000' + editKey(l))) continue;
       if (onlyErr && !(problems.get(tb.path)?.get(l.key)?.some(p => p.level === 'err'))) continue;
       if (!rowMatches(tb, l, ui.query)) continue;
       pushRow(tb, l);
@@ -216,7 +216,7 @@ function renderDetail() {
   if (!l) { box.replaceChildren(el('div', { class: 'empty', text: ws.model ? '行を選ぶ' : '' })); return; }
   const t = tb.t;
   const values = cellsByName(t, l);
-  const edit = ws.edits.find(e => e.path === tb.path && e.key === l.key);
+  const edit = ws.edits.find(e => e.path === tb.path && e.key === editKey(l));
   const id = (l.cells[0] ?? '').trim();
   const kids = [];
 
@@ -517,7 +517,14 @@ function holeInfo(h, kinds, memo, ok) {
 async function saveEdit(tb, l, mine) {
   const base = cellsByName(tb.t, l);
   if (sameValues(base, mine)) return;
-  await ws.edit({ path: tb.path, key: l.key, base, mine });
+  // キーの欄（二つ名のスキルなど）を変えると行の鍵が変わるので、同じ並びの行を開いたままにする
+  const ri = rows(tb.t).indexOf(l);
+  await ws.edit({ path: tb.path, key: editKey(l), base, mine });
+  const nl = ri >= 0 ? rows(ws.model.table(tb.path).t)[ri] : null;
+  if (nl && ui.path === tb.path && ui.key === l.key && nl.key !== l.key) {
+    ui.key = nl.key;
+    history.replaceState(null, '', '#' + new URLSearchParams({ t: tb.path, k: nl.key }).toString());
+  }
   afterEdit();
 }
 
@@ -536,10 +543,11 @@ async function addVariant(tb, l) {
 async function addRow(tb, l) {
   const id = prompt('新しい行の id（キー）', '');
   if (!id) return;
-  if (rows(tb.t).some(r => (r.cells[0] ?? '').trim() === id.trim())) { alert('その id はもうある。揺れなら「揺れを足す」で'); return; }
+  const kc = tb.kind === 'data' ? keyColumn(tb.t) : 0;   // データの表は「キー」の列（names の 種類 のように最初の列でないことがある）
+  if (rows(tb.t).some(r => (r.cells[kc] ?? '').trim() === id.trim())) { alert('その id はもうある。揺れなら「揺れを足す」で'); return; }
   const mine = {};
   for (const h of tb.t.header) mine[h] = '';
-  mine[tb.t.header[0]] = id.trim();
+  mine[tb.t.header[kc]] = id.trim();
   if ('state' in mine) mine.state = '仮';
   await ws.edit({ path: tb.path, key: id.trim(), base: null, mine, after: l.key });
   afterEdit();
@@ -548,7 +556,7 @@ async function addRow(tb, l) {
 
 async function removeRow(tb, l) {
   if (!confirm(`${l.key} を消す？（送るまでは取り消せる）`)) return;
-  await ws.edit({ path: tb.path, key: l.key, base: cellsByName(tb.t, l), mine: null });
+  await ws.edit({ path: tb.path, key: editKey(l), base: cellsByName(tb.t, l), mine: null });
   ui.key = null;
   afterEdit();
 }
