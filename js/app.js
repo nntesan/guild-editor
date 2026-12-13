@@ -5,7 +5,8 @@ import { GitHub } from './github.js';
 import { rows, col, cellsByName, unescapeCell, escapeCell } from './tsv.js';
 import { HOLE_RX, argKinds } from './model.js';
 import { checkAll, checkRow } from './check.js';
-import { samples } from './sample.js';
+import { candidates, tokens, joinTokens, checkCell, keyColumn } from './columns.js';
+import { samples, sampleSource } from './sample.js';
 import { sameValues } from './edits.js';
 
 const $ = id => document.getElementById(id);
@@ -226,6 +227,10 @@ function renderDetail() {
     el('span', { class: 'key', text: l.key }),
     edit ? el('span', { class: 'dot edited', title: '直した' }) : null));
 
+  // 表の頭の注釈
+  const notes = t.lines.filter(x => x.kind === 'note' && x.raw.trim().startsWith('#')).map(x => x.raw.trim().replace(/^#\s?/, ''));
+  if (notes.length) kids.push(el('details', { class: 'box' }, el('summary', { text: 'この表について（表の頭の注釈）' }), el('div', { class: 'tablenote', text: notes.join('\n') })));
+
   // 揺れ（同じ id の行）
   if (tb.kind === 'tx') {
     const sibs = rows(t).filter(r => (r.cells[0] ?? '').trim() === id);
@@ -255,11 +260,23 @@ function renderDetail() {
     };
     input.addEventListener('change', commit);
     if (h === textCol) input.addEventListener('input', debounce(() => renderReading(tb, l, input.value), 150));
+    const spec = ws.model.spec(tb, h);
+    const setValue = v => { input.value = v; commit(); };
     const field = el('div', { class: 'field' + (before !== raw ? ' changed' : '') },
-      el('div', { class: 'lab' }, h, before !== raw ? el('span', { class: 'badge', text: '直した' }) : null),
-      input);
-    // データの表：欄の中の参照
-    if (h !== textCol && h !== t.header[0]) {
+      el('div', { class: 'lab' }, h,
+        spec ? el('span', { class: 'badge', text: kindLabel(spec) }) : null,
+        before !== raw ? el('span', { class: 'badge', text: '直した' }) : null),
+      spec?.desc ? el('div', { class: 'coldesc', text: spec.desc }) : null);
+    if (spec && spec.pick && h !== textCol) {
+      field.append(pickerControl(tb, h, spec, raw, setValue));
+      // 欄の値は札で見せ、手で書く枠は畳む
+      const hand = el('details', { class: 'hand' }, el('summary', { text: '手で書く' }), input);
+      if (spec.type === '式' || spec.type === '範囲') hand.open = true;
+      field.append(hand);
+    } else field.append(input);
+    for (const m of spec ? checkCell(ws.model, tb, h, spec, raw) : []) field.append(el('div', { class: 'cellerr', text: '× ' + m }));
+    // 欄の中の参照（決まりのない欄）
+    if (!spec && h !== textCol && h !== t.header[0]) {
       const refs = ws.model.refsIn(tb, h, raw);
       if (refs.length) field.append(el('div', { class: 'chips' }, refs.map(r => refChip(r))));
     }
@@ -291,6 +308,75 @@ function renderDetail() {
 
   box.replaceChildren(...kids);
   if (textCol) renderReading(tb, l, tb.kind === 'tx' ? unescapeCell(values[textCol] ?? '') : values[textCol] ?? '');
+}
+
+function kindLabel(spec) {
+  if (spec.type === '表') return (spec.column ? `${spec.table}の${spec.column}` : `${spec.table}`) + (spec.sep ? ` を ${spec.sep} で` : '');
+  if (spec.type === '一覧') return '選ぶ' + (spec.sep ? ` を ${spec.sep} で` : '');
+  return spec.type + (spec.sep && spec.type !== '文' ? ` を ${spec.sep} で` : '');
+}
+
+/** 欄の値を札で見せ、× で外し、＋ で候補から足す（一つだけの欄は「選ぶ」で置き換える）。 */
+function pickerControl(tb, h, spec, raw, setValue) {
+  const cands = candidates(ws.model, tb, h, spec);
+  const label = new Map(cands.map(c => [c.value, c.label]));
+  const known = new Set(cands.map(c => c.value));
+  const toks = spec.type === '式' ? [] : tokens(spec, raw);
+  const box = el('div', { class: 'chips picks' });
+  const multi = !!spec.sep && spec.type !== '式';
+  for (const tk of toks) {
+    const bad = spec.strict && known.size && !known.has(tk.word);
+    const chip = el('span', { class: 'chip tok' + (bad ? ' bad' : '') },
+      el('button', { class: 'go', title: '飛ぶ', onclick: () => jumpTo(spec, tk.word), text: tk.text + (label.get(tk.word) ? ' ' + label.get(tk.word) : '') }),
+      multi ? el('button', { class: 'x', title: '外す', onclick: () => setValue(joinTokens(spec, toks.filter(x => x !== tk).map(x => x.text))), text: '×' }) : null);
+    box.append(chip);
+  }
+  const add = word => {
+    if (spec.type === '式') { setValue(raw ? raw + '+' + word : word); return; }
+    if (multi) setValue(joinTokens(spec, [...toks.map(x => x.text), word]));
+    else setValue(word);
+  };
+  const have = new Set(toks.map(x => x.word));
+  box.append(el('button', { class: 'chip add', onclick: () => openPicker(`${h}：${kindLabel(spec)}`, multi ? cands.filter(c => !have.has(c.value)) : cands, spec, add), text: multi || spec.type === '式' ? '＋ 足す' : '選ぶ' }));
+  if (!multi && toks.length && spec.type !== '旗') box.append(el('button', { class: 'chip', onclick: () => setValue(''), text: '空にする' }));
+  return box;
+}
+
+function jumpTo(spec, word) {
+  if (spec.type === '表' && !spec.column) {
+    const tb = ws.model.tableByName(spec.table);
+    const l = tb && rows(tb.t).find(r => (r.cells[keyColumn(tb.t)] ?? '').trim() === word);
+    if (l) go(tb.path, l.key);
+  } else if (spec.type === '文id') {
+    const r = ws.model.tx.get(word)?.[0];
+    if (r) go(r.path, r.key);
+  }
+}
+
+/** 候補の一覧を開く。値つき（Wolf:3）の欄は、値の欄も出す。 */
+function openPicker(title, cands, spec, onPick) {
+  const dlg = $('dlg-pick');
+  $('pick-title').textContent = title;
+  const q = $('pick-q');
+  const val = $('pick-val');
+  $('pick-val-row').hidden = !spec.withValue;
+  val.value = '';
+  q.value = '';
+  const list = $('pick-list');
+  const draw = () => {
+    const s = q.value.trim().toLowerCase();
+    const hits = cands.filter(c => !s || c.value.toLowerCase().includes(s) || c.label.toLowerCase().includes(s) || c.desc.toLowerCase().includes(s)).slice(0, 300);
+    list.replaceChildren(...hits.map(c => el('button', { class: 'cand', onclick: ev => {
+      ev.preventDefault();
+      const v = spec.withValue && val.value.trim() ? `${c.value}${spec.valueSep}${val.value.trim()}` : c.value;
+      dlg.close(); onPick(v);
+    } }, el('b', { text: c.value }), c.label ? el('span', { text: c.label }) : null, c.desc ? el('small', { text: c.desc }) : null)));
+    if (!hits.length) list.replaceChildren(el('div', { class: 'hint', text: s ? '合う候補がない' : '候補がない（手で書く）' }));
+  };
+  q.oninput = draw;
+  draw();
+  dlg.showModal();
+  setTimeout(() => q.focus(), 50);
 }
 
 function refChip(r) {
@@ -346,8 +432,10 @@ function renderReading(tb, l, text) {
   if (tb.kind === 'tx') {
     const id = (l.cells[0] ?? '').trim();
     const pcText = !id.endsWith('.pc') ? ws.model.txText(id + '.pc') : null;
-    const ss = samples(text, values.args, { lookup: x => ws.model.txText(x), me: ws.model.txText('ui.quest.who.me') ?? '自分', pcText });
-    out.push(el('div', { class: 'box samples' }, el('h3', { text: '見本の文' }), ss.map(s => el('div', { class: s.me ? 'me' : '', text: s.text }))));
+    if (ws.model.__sampleFor === undefined) ws.model.__sampleFor = sampleSource(ws.model);
+    const ss = samples(text, values.args, { lookup: x => ws.model.txText(x), me: ws.model.txText('ui.quest.who.me') ?? '自分', pcText, sampleFor: ws.model.__sampleFor });
+    out.push(el('div', { class: 'box samples' }, el('h3', { text: '見本の文' }), ss.map(s => el('div', { class: s.me ? 'me' : '', text: s.text })),
+      ss.missing.length ? el('div', { class: 'hint', text: `見本なし：${ss.missing.map(x => '{' + x + '}').join('・')}（data/editor/samples.tsv に足すと本物の値になる）` }) : null));
     const live = checkRow(ws.model, tb, { ...l, cells: l.cells.map((c, i) => tb.t.header[i] === 'text' ? escapeCell(text) : c) }).filter(p => p.col === 'text');
     if (live.length) out.push(el('div', { class: 'box probs' }, el('h3', { text: 'いま書いている文の誤り' }), live.map(p => el('div', { class: p.level, text: '× ' + p.msg }))));
   }

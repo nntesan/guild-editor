@@ -69,16 +69,57 @@ function hole(h, values, ctx) {
 export function samples(text, args, ctx) {
   const kinds = argKinds(args);
   const names = Object.keys(kinds);
-  const people = names.some(n => kinds[n] === 'person') ? PEOPLE : PEOPLE.slice(0, 2);
-  const n = names.length === 0 ? 1 : Math.max(...names.map(k => kinds[k] === 'person' ? people.length : kinds[k] === 'num' ? NUMS.length : kinds[k] === 'town' ? TOWNS.length : STRS.length));
+  const missing = [];
+  // 名前ごとの見本の値（samples.tsv。なければ種類だけの見本）
+  const pools = {};
+  for (const k of names) {
+    const src = ctx.sampleFor ? ctx.sampleFor(k) : null;
+    if (src === 'person' || kinds[k] === 'person') pools[k] = null;
+    else if (src && src.length) pools[k] = src;
+    else { missing.push(k); pools[k] = kinds[k] === 'num' || kinds[k] === 'int' ? NUMS : kinds[k] === 'town' ? TOWNS : STRS; }
+  }
+  const personNames = names.filter(k => pools[k] === null);
+  const people = personNames.length ? PEOPLE : PEOPLE.slice(0, 2);
+  const n = names.length === 0 ? 1 : Math.max(3, ...names.map(k => pools[k] === null ? people.length : Math.min(pools[k].length, 3)));
   const seen = new Set();
   const out = [];
   for (let i = 0; i < n; i++) {
     const vals = {};
-    for (const k of names) vals[k] = kinds[k] === 'person' ? people[i % people.length] : kinds[k] === 'num' ? NUMS[i % NUMS.length] : kinds[k] === 'town' ? TOWNS[i % TOWNS.length] : STRS[i % STRS.length];
+    for (const k of names) vals[k] = pools[k] === null ? people[(i + personNames.indexOf(k)) % people.length] : pools[k][i % Math.min(pools[k].length, 3)];
     const me = Object.values(vals).some(v => v && v.me);
     const s = fill(me && ctx.pcText != null ? ctx.pcText : text, vals, ctx);
     if (!seen.has(s)) { seen.add(s); out.push({ text: s, me }); }
   }
+  out.missing = missing;
   return out;
+}
+
+/** samples.tsv から、名前 → 見本の値（'person' なら人）を引く関数を作る。 */
+export function sampleSource(model) {
+  const tb = [...model.tables.values()].find(x => x.path.endsWith('data/editor/samples.tsv'));
+  const spec = new Map();
+  if (tb) for (const l of tb.t.lines) if (l.kind === 'row') spec.set((l.cells[0] ?? '').trim(), (l.cells[1] ?? '').trim());
+  const cache = new Map();
+  return name => {
+    if (cache.has(name)) return cache.get(name);
+    const src = spec.get(name);
+    let v = null;
+    if (src === '人') v = 'person';
+    else if (src?.startsWith('一覧:')) v = src.slice(3).split('|').filter(Boolean);
+    else if (src?.startsWith('表:')) {
+      const [t, c] = src.slice(2).split('.');
+      const target = model.tableByName(t);
+      const ci = target ? target.t.header.indexOf(c) : -1;
+      if (ci >= 0) {
+        const all = [...new Set(target.t.lines.filter(l => l.kind === 'row').map(l => (l.cells[ci] ?? '').trim()).filter(Boolean))];
+        if (all.length) {
+          const longest = all.reduce((a, b) => (b.length > a.length ? b : a));
+          const shortest = all.reduce((a, b) => (b.length < a.length ? b : a));
+          v = [...new Set([all[0], longest, shortest, ...all])];
+        }
+      }
+    }
+    cache.set(name, v);
+    return v;
+  };
 }

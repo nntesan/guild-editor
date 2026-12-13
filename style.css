@@ -108,3 +108,22 @@ dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; ma
 .conflict { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 8px 0; }
 .conflict .side { margin: 6px 0; padding: 6px; background: var(--bg); border-radius: 6px; white-space: pre-wrap; }
 .conflict .side b { font-size: 12px; color: var(--sub); display: block; }
+
+.coldesc { font-size: 13px; color: var(--sub); margin: 2px 0 4px; }
+.cellerr { color: var(--err); font-size: 14px; margin-top: 4px; }
+.picks { margin: 4px 0; }
+.chip.tok { display: inline-flex; align-items: stretch; padding: 0; overflow: hidden; border: 1px solid var(--ref); }
+.chip.tok button { border: 0; border-radius: 0; min-height: 36px; background: transparent; }
+.chip.tok .go { color: var(--ref); padding: 0 10px; }
+.chip.tok .x { color: var(--sub); padding: 0 10px; border-left: 1px solid var(--line); }
+.chip.tok.bad { border-color: var(--err); } .chip.tok.bad .go { color: var(--err); }
+.chip.add { min-height: 36px; border-style: dashed; }
+details.hand summary { font-size: 13px; color: var(--sub); cursor: pointer; padding: 4px 0; }
+#pick-q { width: 100%; min-height: var(--tap); padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.pick-list { max-height: 55vh; overflow: auto; margin-top: 8px; }
+.pick-list .cand { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 8px 6px; }
+.pick-list .cand b { font-family: ui-monospace, monospace; font-weight: 600; }
+.pick-list .cand small { flex-basis: 100%; color: var(--sub); font-size: 13px; }
+dialog label.inline { margin-top: 8px; }
+.tablenote { font-size: 13px; color: var(--sub); white-space: pre-wrap; line-height: 1.6; }
+[hidden] { display: none !important; }

@@ -1,6 +1,7 @@
 // 誤りの見つけ方（Guild.Observe --text-check の、表だけで分かる部分）。
 import { rows, col, unescapeCell } from './tsv.js';
 import { holes, argKinds } from './model.js';
+import { checkCell } from './columns.js';
 
 const STATES = new Set(['仮', '確', '未使用']);
 
@@ -28,6 +29,12 @@ export function checkRow(model, tb, line) {
   const note = (msg, c = null) => out.push({ level: 'note', msg, col: c });
   if (line.cells.length > t.header.length && line.cells.slice(t.header.length).some(c => c !== '')) note(`欄が列（${t.header.length}）より多い`);
   const get = n => { const i = col(t, n); return i >= 0 ? (line.cells[i] ?? '') : null; };
+  // 欄ごとの入れられる語（columns.tsv）
+  t.header.forEach((h, i) => {
+    const spec = model.spec(tb, h);
+    if (!spec || (tb.kind === 'tx' && h === 'text')) return;
+    for (const m of checkCell(model, tb, h, spec, line.cells[i] ?? '')) err(`${h}：${m}`, h);
+  });
   if (tb.kind === 'tx') {
     const text = unescapeCell(get('text') ?? '');
     const st = get('state') ?? '';

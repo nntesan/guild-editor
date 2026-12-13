@@ -117,3 +117,23 @@ test('見本の文：{who:は} は主人公なら主語を出さない', () => {
   assert.ok(t.includes('ネリスは念入りに調べたが、何もなかった。'));
   assert.ok(t.includes('念入りに調べたが、何もなかった。'));
 });
+
+test('見本の文：samples.tsv の出どころ（街道・町）から本物の値を使う', async () => {
+  const { sampleSource } = await import('../js/sample.js');
+  const m = new Model(files);
+  const f = sampleSource(m);
+  const s = samples('{clock}　{road_name}を{dest_name}へ（あと{days_left}日）', 'clock=str road_name=str dest_name=str days_left=num', { lookup: () => null, me: '自分', sampleFor: f });
+  assert.equal(s.missing.length, 0);
+  assert.ok(s.every(x => !x.text.includes('剣')), s.map(x => x.text).join('\n'));
+  assert.ok(s.some(x => x.text.includes('王国暦')));
+});
+
+test('欄の決まり：知らない語は誤り、候補にある語は通る', async () => {
+  const { checkCell, candidates } = await import('../js/columns.js');
+  const m = new Model(files);
+  const tb = m.tableByName('drill');
+  const spec = m.spec(tb, 'スキル');
+  assert.ok(candidates(m, tb, 'スキル', spec).some(c => c.value === 'Bow' && c.label));
+  assert.deepEqual(checkCell(m, tb, 'スキル', spec, 'Bow/Dagger'), []);
+  assert.ok(checkCell(m, tb, 'スキル', spec, 'Bow/Dagger/test')[0].includes('test'));
+});

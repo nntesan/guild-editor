@@ -1,5 +1,6 @@
 // 読み込んだ表の全体と、相互参照の索引。
 import { parseTsv, rows, col, unescapeCell } from './tsv.js';
+import { parseColumns, keyColumn } from './columns.js';
 
 export const HOLE_RX = /(?<!\{)\{(?!\{)([^{}]*)\}/g;
 const ASCII_TOKEN_RX = /[A-Za-z][A-Za-z0-9_.]{2,}/g;
@@ -47,10 +48,16 @@ export class Model {
     this.refsSpec = null;
     const refs = Object.entries(files).find(([p]) => p.endsWith('data/editor/refs.tsv'));
     if (refs) this.refsSpec = parseTsv(refs[1]);
+    const cols = Object.entries(files).find(([p]) => p.endsWith('data/editor/columns.tsv'));
+    this.columns = parseColumns(cols ? cols[1] : '');
+    this.byName = new Map([...this.tables.values()].map(tb => [tb.name, tb]));
     this.reindex();
   }
 
   table(path) { return this.tables.get(path); }
+  tableByName(name) { return this.byName.get(name) ?? null; }
+  /** 欄の決まり（columns.tsv）。なければ null。 */
+  spec(tb, column) { return this.columns.get(tb.name)?.get(column) ?? null; }
   list() { return [...this.tables.values()].sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name)); }
 
   /** 索引を作り直す（直したら呼ぶ）。 */
@@ -62,7 +69,7 @@ export class Model {
     const push = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
     for (const tb of this.tables.values()) {
       const t = tb.t;
-      const idc = 0;
+      const idc = tb.kind === 'data' ? keyColumn(t) : 0;
       const nameCols = ['名前', 'name', '名'].map(n => col(t, n)).filter(i => i >= 0);
       for (const l of rows(t)) {
         const id = (l.cells[idc] ?? '').trim();
@@ -77,8 +84,9 @@ export class Model {
       const t = tb.t;
       for (const l of rows(t)) {
         const self = (l.cells[0] ?? '').trim();
+        const kc = tb.kind === 'data' ? keyColumn(t) : 0;
         l.cells.forEach((c, i) => {
-          if (i === 0 || !c) return;
+          if (i === kc || !c) return;
           const colName = t.header[i] ?? '';
           for (const r of this.refsIn(tb, colName, c)) if (r.target !== self) push(this.usedBy, r.target, { path: tb.path, key: l.key, how: colName });
         });

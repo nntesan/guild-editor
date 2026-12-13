@@ -71,6 +71,16 @@
   </form>
 </dialog>
 
+<dialog id="dlg-pick">
+  <form method="dialog">
+    <h2 id="pick-title">選ぶ</h2>
+    <input id="pick-q" type="search" placeholder="絞り込む" autocomplete="off">
+    <label id="pick-val-row" class="inline">値（:の後ろ。空なら付けない）<input id="pick-val" autocomplete="off" inputmode="decimal"></label>
+    <div id="pick-list" class="pick-list"></div>
+    <menu><button value="cancel">やめる</button></menu>
+  </form>
+</dialog>
+
 <script type="module" src="js/app.js"></script>
 </body>
 </html>
