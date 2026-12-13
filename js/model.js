@@ -35,6 +35,10 @@ export function shortName(path) {
   return path.replace(/^GuildSim\/data\//, '').replace(/^GuildUnity\/Assets\/GuildScreen\/Resources\//, 'unity/').replace(/\.tsv$/, '');
 }
 
+/** 宿題の表の名前と、宿題の鍵（表|行|欄）。 */
+export const TODO_NAME = 'editor/todo';
+export const todoId = (table, key, column) => `${table}|${key}|${column}`;
+
 export class Model {
   /** files：{ パス: 中身の文字列 }。usage：コードの使い所の索引（data/editor/index.json、なくてよい）。 */
   constructor(files, usage = null) {
@@ -89,6 +93,13 @@ export class Model {
       }
     }
     // 文の表へ移した名前も、日本語の名前の辞書に（「長剣」で items の Sword_Long が出る）
+    // 宿題（data/editor/todo.tsv）：まだゲームが読めない値。表・行・欄 → { line, value }。エディタだけが欄に出す
+    this.todos = new Map();
+    const td = this.byName?.get(TODO_NAME);
+    if (td) for (const l of rows(td.t)) {
+      const v = Object.fromEntries(td.t.header.map((h, i) => [h, l.cells[i] ?? '']));
+      if (v['表'] && v['行'] && v['欄']) this.todos.set(todoId(v['表'], v['行'], v['欄']), { line: l, value: v['値'] ?? '', memo: v['メモ'] ?? '' });
+    }
     this.keyLabels = new Map();   // キー → 名前（列の名前がキーの所：goals の Earn・climates の Rain など）
     this.textOwner = new Map();   // 文の id（items.Sword_Long.name）→ 元の表の行 { path, key, col }
     for (const [name, list] of this.textcols) {
@@ -193,6 +204,13 @@ export class Model {
   }
 
   /** 行を鍵で。 */
+  /** 宿題の表（なければ null）。 */
+  todoTable() { return this.byName.get(TODO_NAME) ?? null; }
+  /** その欄の宿題（なければ null）。 */
+  todo(tb, key, column) { return this.todos.get(todoId(tb.name, key, column)) ?? null; }
+  /** その行の宿題の数。 */
+  todoCount(tb, key) { let n = 0; for (const h of tb.t.header) if (this.todos.has(todoId(tb.name, key, h))) n++; return n; }
+
   line(path, key) {
     return this.tables.get(path)?.t.lines.find(l => l.kind === 'row' && l.key === key) ?? null;
   }

@@ -3,7 +3,7 @@ import * as store from './store.js';
 import { Workspace } from './workspace.js';
 import { GitHub } from './github.js';
 import { rows, col, cellsByName, unescapeCell, escapeCell } from './tsv.js';
-import { HOLE_RX, argKinds } from './model.js';
+import { HOLE_RX, argKinds, todoId } from './model.js';
 import { checkAll, checkRow } from './check.js';
 import { candidates, tokens, joinTokens, checkCell, keyColumn } from './columns.js';
 import { samples, sampleSource } from './sample.js';
@@ -55,6 +55,7 @@ function bind() {
   $('btn-send').onclick = openSend;
   $('btn-settings').onclick = openSettings;
   $('btn-conflicts').onclick = openConflicts;
+  $('btn-todo').onclick = () => { const td = ws.model?.todoTable(); if (!td) return; ui.path = td.path; ui.query = ''; $('search').value = ''; renderTables(); renderRows(); show('list'); };
   $('btn-menu').onclick = () => show('tables');
   $('search').addEventListener('input', debounce(() => { ui.query = $('search').value.trim(); renderRows(); if (ui.query) show('list'); }, 200));
   for (const id of ['f-state', 'f-edited', 'f-errors']) $(id).onchange = renderRows;
@@ -106,6 +107,10 @@ function renderStatus() {
   const n = ws.edits.length;
   $('btn-send').textContent = n ? `送る（${n}）` : '送る';
   $('btn-send').disabled = n === 0;
+  const td = ws.model?.todoTable();
+  const tn = td ? rows(td.t).length : 0;
+  $('btn-todo').hidden = tn === 0;
+  $('btn-todo').textContent = `宿題 ${tn}`;
   const c = ws.conflicts.length;
   $('btn-conflicts').hidden = c === 0;
   $('btn-conflicts').textContent = `食い違い ${c}`;
@@ -182,6 +187,7 @@ function renderRows() {
         l.key,
         state ? el('span', { class: 'badge' + (state === '確' ? ' kaku' : ''), text: state }) : null,
         edited.has(tb.path + '\u0000' + editKey(l)) ? el('span', { class: 'dot edited', title: '直した' }) : null,
+        ws.model.todoCount(tb, l.key) ? el('span', { class: 'badge todo', text: '宿題' }) : null,
         ps.some(p => p.level === 'err') ? el('span', { class: 'dot err', title: '誤り' }) : ps.length ? el('span', { class: 'dot note', title: '気づき' }) : null),
       el('div', { class: 'tx', text: preview(tb, l) })));
   };
@@ -248,6 +254,15 @@ function renderDetail() {
   if (owner) kids.push(el('div', { class: 'box moved' }, el('h3', { text: 'この文の持ち主' }),
     el('button', { class: 'go', onclick: () => go(owner.path, owner.key), text: `${ws.model.table(owner.path).name} › ${owner.key} の「${owner.col}」` })));
 
+  // 宿題の表の行なら、宿題のある欄へ
+  if (tb.name === 'editor/todo') {
+    const target = ws.model.tableByName(values['表'] ?? '');
+    const tl = target && ws.model.line(target.path, values['行'] ?? '');
+    kids.push(el('div', { class: 'box moved' }, el('h3', { text: '宿題のある欄' }),
+      tl ? el('button', { class: 'go', onclick: () => go(target.path, tl.key), text: `${target.name} › ${tl.key} の「${values['欄']}」` })
+        : el('span', { class: 'hint', text: `行が見つからない（${values['表']} › ${values['行']}。消したか、キーを変えたのかもしれない）` })));
+  }
+
   // 揺れ（同じ id の行）
   if (tb.kind === 'tx') {
     const sibs = rows(t).filter(r => (r.cells[0] ?? '').trim() === id);
@@ -280,26 +295,40 @@ function renderDetail() {
     if (h === textCol) input.addEventListener('input', debounce(() => renderReading(tb, l, input.value), 150));
     const spec = ws.model.spec(tb, h);
     const setValue = v => { input.value = v; commit(); };
+    const todo = ws.model.todo(tb, l.key, h);
     const field = el('div', { class: 'field' + (before !== raw ? ' changed' : '') },
       el('div', { class: 'lab' }, h,
         ws.model.keyLabels?.get(h) ? el('span', { class: 'keylabel', text: ws.model.keyLabels.get(h) }) : null,
         spec ? el('span', { class: 'badge', text: kindLabel(spec) }) : null,
-        before !== raw ? el('span', { class: 'badge', text: '直した' }) : null),
+        before !== raw ? el('span', { class: 'badge', text: '直した' }) : null,
+        todo ? el('span', { class: 'badge todo', text: '宿題' }) : null),
       spec?.desc ? el('div', { class: 'coldesc', text: spec.desc }) : null);
+    // 宿題：エディタだけの値を欄に出し、ゲームの値は畳んだ枠で直す
+    let into = field;
+    if (todo) {
+      field.classList.add('todo');
+      field.append(todoBox(tb, l, h, spec, todo, raw));
+      into = el('details', { class: 'hand', 'data-keep': 'game:' + h }, el('summary', { text: `ゲームの値を直す（いま：${raw || '空'}）` }));
+      field.append(into);
+    }
     if (spec && spec.pick && h !== textCol) {
-      field.append(pickerControl(tb, h, spec, raw, setValue));
+      into.append(pickerControl(tb, h, spec, raw, setValue));
       // 欄の値は札で見せ、手で書く枠は畳む
       const hand = el('details', { class: 'hand', 'data-keep': 'hand:' + h }, el('summary', { text: '手で書く' }), input);
       if (spec.type === '式' || spec.type === '範囲') hand.open = true;
-      field.append(hand);
-    } else field.append(input);
-    for (const m of spec ? checkCell(ws.model, tb, h, spec, raw) : []) field.append(el('div', { class: 'cellerr', text: '× ' + m }));
+      into.append(hand);
+    } else into.append(input);
+    const bad = spec ? checkCell(ws.model, tb, h, spec, raw) : [];
+    for (const m of bad) into.append(el('div', { class: 'cellerr', text: '× ' + m }));
+    // 赤い値は、宿題にして置いておける（欄はゲームの値に戻る）
+    if (bad.length && !todo && before !== raw && h !== t.header[tb.kind === 'data' ? keyColumn(t) : 0])
+      into.append(el('button', { class: 'todo-make', onclick: () => makeTodo(tb, l, h, raw, before), text: '宿題にする（この値はエディタだけに置き、欄はゲームの値に戻す）' }));
     // 欄の中の参照（決まりのない欄）
     if (!spec && h !== textCol && h !== t.header[0]) {
       const refs = ws.model.refsIn(tb, h, raw);
       if (refs.length) field.append(el('div', { class: 'chips' }, refs.map(r => refChip(r))));
     }
-    if (spec?.type === '数' && h !== textCol) { field.dataset.num = h; field.dataset.desc = spec.desc ?? ''; input.inputMode = 'decimal'; }
+    if (spec?.type === '数' && h !== textCol && !todo) { field.dataset.num = h; field.dataset.desc = spec.desc ?? ''; input.inputMode = 'decimal'; }
     kids.push(field);
     if (h === textCol) kids.push(el('div', { id: 'reading-slot' }));
   }
@@ -578,6 +607,73 @@ async function saveEdit(tb, l, mine) {
 }
 
 /** 行を複製する：どの列もそのまま写し、すぐ下に置く。文面の列（text・文）の頭に「copy:」を付ける。 */
+/** 宿題の枠：書きたい値（直せる）・ゲームの値・宿題の行へ・済ませる・消す。 */
+function todoBox(tb, l, h, spec, todo, raw) {
+  const big = todo.value.length > 30;
+  const inp = big ? el('textarea', { rows: 2 }) : el('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  inp.value = todo.value;
+  inp.addEventListener('change', () => setTodo(tb, l.key, h, { 値: inp.value.replace(/\t/g, ' ').replace(/\r?\n/g, ' ') }));
+  const still = spec ? checkCell(ws.model, tb, h, spec, todo.value) : [];
+  const td = ws.model.todoTable();
+  return el('div', { class: 'todobox' },
+    el('div', { class: 'todolab', text: '宿題（エディタだけの値。ゲームはまだ読まない）' }),
+    inp,
+    todo.memo ? el('div', { class: 'hint', text: 'メモ：' + todo.memo }) : null,
+    el('div', { class: 'hint', text: `ゲームの値：${raw || '（空）'}` }),
+    el('div', { class: 'todoacts' },
+      el('button', { onclick: () => go(td.path, todo.line.key), text: '宿題の行を見る' }),
+      still.length ? el('span', { class: 'hint', text: 'まだ済ませられない：' + still[0] })
+        : el('button', { class: 'primary', onclick: () => finishTodo(tb, l, h), text: '済ませる（この値を欄に入れる）' }),
+      el('button', { class: 'warn', onclick: () => dropTodo(tb, l.key, h), text: '宿題を消す' })));
+}
+
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+/** 赤い値を宿題にする：宿題の表に一行足し、欄はゲームの値に戻す。 */
+async function makeTodo(tb, l, h, value, gameValue) {
+  const td = ws.model.todoTable();
+  if (!td) { alert('宿題の表（data/editor/todo.tsv）がまだ main にない。それを足す PR をマージしてから「取ってくる」'); return; }
+  const key = todoId(tb.name, l.key, h);
+  const mine = Object.fromEntries(td.t.header.map(c => [c, '']));
+  Object.assign(mine, { キー: key, 表: tb.name, 行: l.key, 欄: h, 値: value, ゲームの値: gameValue, 日付: today() });
+  const last = rows(td.t).at(-1);
+  await ws.edit({ path: td.path, key, base: null, mine, after: last?.key ?? null });
+  const t2 = ws.model.table(tb.path), nl = ws.model.line(tb.path, l.key);
+  if (nl) await saveEdit(t2, nl, { ...cellsByName(t2.t, nl), [h]: gameValue });
+  else afterEdit();
+  toast('宿題にした');
+}
+
+/** 宿題の行の値を直す。 */
+async function setTodo(tb, key, h, change) {
+  const td = ws.model.todoTable();
+  const todo = ws.model.todo(tb, key, h);
+  if (!td || !todo) return;
+  const base = cellsByName(td.t, todo.line);
+  await ws.edit({ path: td.path, key: editKey(todo.line), base, mine: { ...base, ...change } });
+  afterEdit();
+}
+
+/** 宿題の行を消す。 */
+async function dropTodo(tb, key, h) {
+  const td = ws.model.todoTable();
+  const todo = ws.model.todo(tb, key, h);
+  if (!td || !todo) return;
+  await ws.edit({ path: td.path, key: editKey(todo.line), base: cellsByName(td.t, todo.line), mine: null });
+  afterEdit();
+}
+
+/** 宿題を済ませる：値を欄に入れ、宿題の行を消す。 */
+async function finishTodo(tb, l, h) {
+  const todo = ws.model.todo(tb, l.key, h);
+  if (!todo) return;
+  const value = todo.value;
+  await dropTodo(tb, l.key, h);
+  const t2 = ws.model.table(tb.path), nl = ws.model.line(tb.path, l.key);
+  if (nl) await saveEdit(t2, nl, { ...cellsByName(t2.t, nl), [h]: value });
+  toast('済ませた');
+}
+
 async function duplicateRow(tb, l) {
   const v = cellsByName(tb.t, l);
   const mine = { ...v };

@@ -194,3 +194,17 @@ test('判定の欄（判定1）：式の語は役割かスキルのキー（表�
     }
   }
 });
+
+test('宿題：todo.tsv の行が、その欄の宿題として引ける', () => {
+  const p = 'GuildSim/data/editor/todo.tsv';
+  if (!files[p]) return;   // まだ main にない
+  const t = parseTsv(files[p]);
+  const mine = Object.fromEntries(t.header.map(h => [h, '']));
+  Object.assign(mine, { キー: 'goals|Wander|満たす線', 表: 'goals', 行: 'Wander', 欄: '満たす線', 値: '訪れた場所:30' });
+  applyEdits(t, [{ path: p, key: mine.キー, base: null, mine }]);
+  const m = new Model({ ...files, [p]: serializeTsv(t) });
+  const goals = m.tableByName('goals');
+  assert.equal(m.todo(goals, 'Wander', '満たす線')?.value, '訪れた場所:30');
+  assert.equal(m.todoCount(goals, 'Wander'), 1);
+  assert.equal(m.todo(goals, 'Wander', '生まれ'), null);
+});

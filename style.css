@@ -152,3 +152,11 @@ dialog label.inline { margin-top: 8px; }
 .numgrid .field.compact .cellerr { font-size: 11px; }
 .numgrid .numdesc { margin-top: 6px; font-size: 13px; color: var(--sub); }
 .numgrid .numdesc div { margin: 2px 0; }
+/* 宿題（エディタだけの値） */
+.badge.todo, button.todo { color: #e0b050; border-color: #e0b050; }
+.field.todo { border-left: 3px solid #e0b050; padding-left: 8px; }
+.todobox { border: 1px dashed #e0b050; border-radius: 8px; padding: 8px; margin: 4px 0; }
+.todobox .todolab { color: #e0b050; font-size: 13px; margin-bottom: 4px; }
+.todobox input, .todobox textarea { border-color: #e0b050; }
+.todoacts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
+button.todo-make { margin-top: 6px; border-color: #e0b050; color: #e0b050; }
