@@ -559,19 +559,53 @@ function renderReading(tb, l, text) {
   const kids = [el('h3', { text: '読み（色の所を触ると説明・飛び先）' }), reading, info];
   // 差し込みの一覧
   if (tb.kind === 'tx' && Object.keys(kinds).length) kids.push(el('div', { class: 'chips' }, Object.entries(kinds).map(([n, k]) => el('span', { class: 'badge', text: `{${n}} ${kindWord(k)}` }))));
+  // 中身が別の文（memo の「v＝(… ? 〔id〕 : 〔id〕)」）の差し込みは、その文へ飛べる
+  const alts = tb.kind === 'tx' ? holeAlts(memo, Object.keys(kinds)) : new Map();
+  for (const [n, a] of alts) kids.push(el('div', { class: 'chips' }, el('span', { class: 'hint', text: `{${n}} の中身：` }),
+    a.ids.map(x => { const tg = ws.model.targets({ target: x, type: 'tx' }); return el('button', { class: 'chip', onclick: () => tg.length && go(tg[0].path, tg[0].key), text: ws.model.txText(x) ?? x }); }),
+    a.empty ? el('span', { class: 'hint', text: 'または空' }) : null));
   const box = el('div', { class: 'box' }, ...kids);
   const out = [box];
   if (tb.kind === 'tx') {
     const id = (l.cells[0] ?? '').trim();
     const pcText = !id.endsWith('.pc') ? ws.model.txText(id + '.pc') : null;
     if (ws.model.__sampleFor === undefined) ws.model.__sampleFor = sampleSource(ws.model);
-    const ss = samples(text, values.args, { lookup: x => ws.model.txText(x), me: ws.model.txText('ui.quest.who.me') ?? '自分', pcText, sampleFor: ws.model.__sampleFor });
+    const base = { lookup: x => ws.model.txText(x), me: ws.model.txText('ui.quest.who.me') ?? '自分', sampleFor: ws.model.__sampleFor };
+    // 中身が別の文の差し込みは、その文の見本を見本の値にする
+    const altPool = new Map();
+    for (const [n, a] of alts) {
+      const vals = [];
+      for (const x of a.ids) {
+        const hit = ws.model.tx.get(x)?.[0];
+        const row = hit && ws.model.line(hit.path, hit.key);
+        if (!row) continue;
+        const rv = cellsByName(ws.model.table(hit.path).t, row);
+        for (const s2 of samples(unescapeCell(rv.text ?? ''), rv.args, base).slice(0, 2)) vals.push(s2.text);
+      }
+      if (a.empty) vals.push('');
+      if (vals.length) altPool.set(n, [...new Set(vals)]);
+    }
+    const sampleFor = k => altPool.get(k) ?? ws.model.__sampleFor(k);
+    const ss = samples(text, values.args, { ...base, pcText, sampleFor });
     out.push(el('div', { class: 'box samples' }, el('h3', { text: '見本の文' }), ss.map(s => el('div', { class: s.me ? 'me' : '', text: s.text })),
       ss.missing.length ? el('div', { class: 'hint', text: `見本なし：${ss.missing.map(x => '{' + x + '}').join('・')}（data/editor/samples.tsv に足すと本物の値になる）` }) : null));
     const live = checkRow(ws.model, tb, { ...l, cells: l.cells.map((c, i) => tb.t.header[i] === 'text' ? escapeCell(text) : c) }).filter(p => p.col === 'text');
     if (live.length) out.push(el('div', { class: 'box probs' }, el('h3', { text: 'いま書いている文の誤り' }), live.map(p => el('div', { class: p.level, text: '× ' + p.msg }))));
   }
   slot.replaceChildren(...out);
+}
+
+/** memo の「名＝(条件 ? 〔id〕 : 〔id〕)」から、差し込みごとの中身の文の id を拾う：名 → { ids, empty }。 */
+export function holeAlts(memo, names) {
+  const out = new Map();
+  for (const n of names) {
+    const m = memo.match(new RegExp(`(?:^|[、：\\s])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}＝(.*?)(?=、[A-Za-z_0-9]+＝|（出どころ|$)`));
+    if (!m) continue;
+    const ids = [...m[1].matchAll(/〔([^〕]+)〕/g)].map(x => x[1]);
+    if (!ids.length) continue;
+    out.set(n, { ids: [...new Set(ids)], empty: /""/.test(m[1]) });
+  }
+  return out;
 }
 
 function kindWord(k) { return { person: '人', num: '数', town: '町', str: '語' }[k] ?? k; }
