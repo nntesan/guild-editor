@@ -173,3 +173,6 @@ button.todo-make { margin-top: 6px; border-color: #e0b050; color: #e0b050; }
 .fxmatrix .fxrow.none { opacity: .55; }
 .fxbar { display: flex; gap: 6px; margin: 6px; }
 .fxbar button.sel { border-color: var(--accent, #a070e0); }
+.chip .ratiobox { display: inline-flex; align-items: center; gap: 3px; padding: 0 4px; }
+.chip input.ratio { width: 3.2em; padding: 2px 4px; text-align: right; font-size: 13px; }
+.chip .ratiobox small { color: var(--sub); font-size: 12px; min-width: 2.6em; }

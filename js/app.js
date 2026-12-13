@@ -441,11 +441,22 @@ function pickerControl(tb, h, spec, raw, setValue) {
       el('button', { class: 'go', title: '飛ぶ', onclick: () => jumpTo(spec, word), text: text + (label.get(word) ? ' ' + label.get(word) : '') }),
       el('button', { class: 'x', title: '外す', onclick: () => setValue(removeAtom(raw, m.index, m.index + m[0].length)), text: '×' })));
   }
+  // 比：数を書いた語があれば、数のない語は 10 として割合を出す（シムと同じ読み方）
+  const num = x => x.value !== null && /^\d+(\.\d+)?$/.test(x.value) ? Number(x.value) : null;
+  const anyNum = spec.ratio && toks.some(x => num(x) !== null);
+  const wsum = anyNum ? toks.reduce((a, x) => a + (num(x) ?? 10), 0) : 0;
   for (const tk of toks) {
     const bad = spec.strict && known.size && checkCell(ws.model, tb, h, spec, tk.text).length > 0;
     const lab = label.get(tk.text) || label.get(tk.word);
     const chip = el('span', { class: 'chip tok' + (bad ? ' bad' : '') },
-      el('button', { class: 'go', title: '飛ぶ', onclick: () => jumpTo(spec, tk.word), text: tk.text + (lab && lab !== tk.text ? ' ' + lab : '') }),
+      el('button', { class: 'go', title: '飛ぶ', onclick: () => jumpTo(spec, tk.word), text: (spec.ratio ? tk.word : tk.text) + (lab && lab !== tk.text && lab !== tk.word ? ' ' + lab : '') }),
+      spec.ratio ? (() => {
+        // 比率の数：その場で直せる（空にすると数なし）
+        const inp = el('input', { class: 'ratio', inputmode: 'decimal', placeholder: anyNum ? '10' : '数', title: '比率（大ざっぱでよい）' });
+        inp.value = tk.value ?? '';
+        inp.addEventListener('change', () => { const v = inp.value.trim(); setValue(joinTokens(spec, toks.map(x => x === tk ? (v ? `${x.word}:${v}` : x.word) : x.text))); });
+        return el('span', { class: 'ratiobox' }, inp, anyNum ? el('small', { text: `${Math.round(100 * (num(tk) ?? 10) / Math.max(1e-9, wsum))}%` }) : null);
+      })() : null,
       multi ? el('button', { class: 'x', title: '外す', onclick: () => setValue(joinTokens(spec, toks.filter(x => x !== tk).map(x => x.text))), text: '×' }) : null);
     box.append(chip);
   }
