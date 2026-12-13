@@ -110,8 +110,11 @@ export function sampleSource(model) {
       const [t, c] = src.slice(2).split('.');
       const target = model.tableByName(t);
       const ci = target ? target.t.header.indexOf(c) : -1;
-      if (ci >= 0) {
-        const all = [...new Set(target.t.lines.filter(l => l.kind === 'row').map(l => (l.cells[ci] ?? '').trim()).filter(Boolean))];
+      // 文面4 で名前・説明を文の表へ移した表は、そちらから（「名前」→ name、「説明」→ desc）
+      const moved = target && ci < 0 && model.textcols?.get(t)?.find(d => d.col === c);
+      if (ci >= 0 || moved) {
+        const rs = target.t.lines.filter(l => l.kind === 'row');
+        const all = [...new Set(rs.map(l => ci >= 0 ? (l.cells[ci] ?? '').trim() : model.rowText(target, l, moved.field)).filter(Boolean))];
         if (all.length) {
           const longest = all.reduce((a, b) => (b.length > a.length ? b : a));
           const shortest = all.reduce((a, b) => (b.length < a.length ? b : a));

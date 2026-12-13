@@ -149,6 +149,8 @@ function renderTables() {
 function preview(tb, l) {
   const pick = ['text', '名前', '文', '説明', 'name', 'memo'];
   for (const n of pick) { const i = col(tb.t, n); if (i >= 0 && l.cells[i]) return unescapeCell(l.cells[i]); }
+  const nm = ws.model.rowText(tb, l, 'name');   // 文面4：名前は文の表に
+  if (nm) return nm;
   return l.cells.slice(1).filter(Boolean).join('　');
 }
 
@@ -231,6 +233,21 @@ function renderDetail() {
   const notes = t.lines.filter(x => x.kind === 'note' && x.raw.trim().startsWith('#')).map(x => x.raw.trim().replace(/^#\s?/, ''));
   if (notes.length) kids.push(el('details', { class: 'box', 'data-keep': 'note' }, el('summary', { text: 'この表について（表の頭の注釈）' }), el('div', { class: 'tablenote', text: notes.join('\n') })));
 
+  // 文面4：文の表へ移した欄（名前・説明など）。押すとその文の行へ
+  const moved = tb.kind === 'data' ? ws.model.movedCols(tb, l) : [];
+  if (moved.length) kids.push(el('div', { class: 'box moved' }, el('h3', { text: '文の表にある欄' }),
+    moved.map(m => {
+      const hit = ws.model.tx.get(m.id)?.[0];
+      const txt = hit ? ws.model.txText(m.id) : '';
+      return el('div', { class: 'movedrow' }, el('span', { class: 'lab', text: m.col }),
+        hit ? el('button', { class: 'go', onclick: () => go(hit.path, hit.key), text: txt || '（空）' }) : el('span', { class: 'hint', text: `まだない（${m.id}）` }));
+    })));
+
+  // 文の表の行が、ほかの表の行の名前・説明なら、その行へ戻る口
+  const owner = tb.kind === 'tx' ? ws.model.textOwner?.get(id) : null;
+  if (owner) kids.push(el('div', { class: 'box moved' }, el('h3', { text: 'この文の持ち主' }),
+    el('button', { class: 'go', onclick: () => go(owner.path, owner.key), text: `${ws.model.table(owner.path).name} › ${owner.key} の「${owner.col}」` })));
+
   // 揺れ（同じ id の行）
   if (tb.kind === 'tx') {
     const sibs = rows(t).filter(r => (r.cells[0] ?? '').trim() === id);
@@ -264,6 +281,7 @@ function renderDetail() {
     const setValue = v => { input.value = v; commit(); };
     const field = el('div', { class: 'field' + (before !== raw ? ' changed' : '') },
       el('div', { class: 'lab' }, h,
+        ws.model.keyLabels?.get(h) ? el('span', { class: 'keylabel', text: ws.model.keyLabels.get(h) }) : null,
         spec ? el('span', { class: 'badge', text: kindLabel(spec) }) : null,
         before !== raw ? el('span', { class: 'badge', text: '直した' }) : null),
       spec?.desc ? el('div', { class: 'coldesc', text: spec.desc }) : null);

@@ -26,10 +26,13 @@ export function parseKind(kind, sep, desc) {
   const [k1, ...opts] = k0.split('+');
   let k = k1;
   let valueSep = ':';
-  let withValue = false, head = false, range = false, marks = null;
+  let withValue = false, head = false, range = false, marks = null, spec_freeValue = false;
   for (const o of opts) {
+    // 値：「:数」。値*：「*数」。値×：「×数」（persona の型の上書き）。値文：「:語」（数でなくてよい。scenes の 満たす）
     if (o === '値') withValue = true;
     else if (o === '値*') { withValue = true; valueSep = '*'; }
+    else if (o === '値×') { withValue = true; valueSep = '×'; }
+    else if (o === '値文') { withValue = true; spec_freeValue = true; }
     else if (o === '頭') head = true;
     else if (o === '幅') range = true;
     else if (o.startsWith('印:')) marks = o.slice(2).split('|').filter(Boolean);
@@ -37,7 +40,7 @@ export function parseKind(kind, sep, desc) {
   const i = k.indexOf(':');
   const type = i < 0 ? k : k.slice(0, i);
   const arg = i < 0 ? '' : k.slice(i + 1);
-  const spec = { type, sep, desc, withValue, valueSep, head, range, marks, raw: kind };
+  const spec = { type, sep, desc, withValue, valueSep, head, range, marks, freeValue: spec_freeValue, raw: kind };
   spec.more = moreParts.map(m => { const j = m.indexOf('='); return { prefix: m.slice(0, j), spec: parseKind(m.slice(j + 1), '', '') }; });
   // 「表:skills|Infamy|*」：表のキーに加えて、コードが知っている語（Infamy など）も入れられる
   // 「表:names@種類=Special」：その列がその値の行だけ
@@ -66,7 +69,7 @@ export function tokens(spec, cell) {
     pos += p.length + spec.sep.length;
     if (!text) continue;
     let word = text, value = null;
-    if (spec.withValue) { const m = text.match(/[:*]/); if (m) { word = text.slice(0, m.index); value = text.slice(m.index + 1); } }
+    if (spec.withValue) { const m = text.match(spec.valueSep === '×' ? /×/ : /[:*]/); if (m) { word = text.slice(0, m.index); value = text.slice(m.index + 1); } }
     // 頭：先頭の語だけを見る（「雨:足0.7」→雨、「傷:2@相手の側」→傷、「住人.喪中」→住人）。後ろは手で書く
     else if (spec.head) { const m = text.match(/[:.+\-\/x@]/); if (m && m.index > 0) { word = text.slice(0, m.index); value = text.slice(m.index); } }
     // 印：後ろの ◎○△ を外した語
@@ -129,7 +132,10 @@ function tableCandidates(model, spec) {
       if (!v || seen.has(v)) continue;
       if (fi >= 0 && (l.cells[fi] ?? '').trim() !== spec.filter.value) continue;
       seen.add(v);
-      out.push({ value: v, label: nc !== undefined ? (l.cells[nc] ?? '').trim() : '', desc: dc !== undefined ? (l.cells[dc] ?? '').trim() : '' });
+      // 名前・説明は表の列か、文面4 で移した先の文の表（name.tsv）から
+      const label = (nc !== undefined ? (l.cells[nc] ?? '').trim() : '') || (model.rowText ? model.rowText(target, l, 'name') : '');
+      const desc = (dc !== undefined ? (l.cells[dc] ?? '').trim() : '') || (model.rowText ? model.rowText(target, l, 'desc') : '');
+      out.push({ value: v, label, desc });
     }
     return out;
   }
@@ -164,7 +170,7 @@ export function checkCell(model, tb, column, spec, cell) {
     else if (spec.range && /^\d+(-\d+)?$/.test(tk.text)) { /* 3-5 のような幅 */ }
     else if (spec.marks && !spec.marks.some(mk => tk.text.endsWith(mk)) && known.has(tk.text + spec.marks[0])) out.push(`「${tk.text}」に ${spec.marks.join('')} の印がない`);
     else out.push(`「${tk.word}」は ${where(spec)} にない`);
-    if (spec.withValue && !spec.head && tk.value !== null && tk.value !== '' && !/^[-+]?\d+(\.\d+)?$/.test(tk.value.replace(/^[+-]/, '')) && !/^[弱並強]$/.test(tk.value) && !/^[-+]?\d+:[-+]?\d+$/.test(tk.value) && !tk.value.includes('@'))
+    if (spec.withValue && !spec.head && !spec.freeValue && tk.value !== null && tk.value !== '' && !/^[-+]?\d+(\.\d+)?$/.test(tk.value.replace(/^[+-]/, '')) && !/^[弱並強]$/.test(tk.value) && !/^[-+]?\d+:[-+]?\d+$/.test(tk.value) && !tk.value.includes('@'))
       out.push(`「${tk.text}」の :の後ろが数でない`);
   }
   return out;

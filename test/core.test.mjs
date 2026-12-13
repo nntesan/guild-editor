@@ -38,7 +38,8 @@ test('一行を直すと、差はその行だけ（行末の空の欄も保つ�
   const t = parseTsv(files[p]);
   const l = rows(t).find(r => r.key === 'Sword_Short');
   const base = cellsByName(t, l);
-  const e = record([], { path: p, key: 'Sword_Short', base, mine: { ...base, 説明: '短い剣' } });
+  const c = '重さ' in base ? '重さ' : '説明';
+  const e = record([], { path: p, key: 'Sword_Short', base, mine: { ...base, [c]: '短い剣' } });
   const r = applyEdits(t, e);
   assert.equal(r.applied.length, 1);
   const a = files[p].split('\n'), b = serializeTsv(t).split('\n');
@@ -156,9 +157,10 @@ test('特殊な欄：役割の印・天気の頭・依頼主の住人:生業・�
   assert.deepEqual(ck('skills', '役割', 'Melee◎/Block○'), []);
   assert.ok(ck('skills', '役割', 'Melee')[0].includes('印'));
   assert.ok(ck('skills', '役割', 'Melle◎').length);
-  assert.deepEqual(ck('legs', '天気', '雨:足0.7/嵐:通れない'), []);
+  const w = candidates(m, m.tableByName('legs'), '天気', m.spec(m.tableByName('legs'), '天気')).map(c => c.value);   // 天気は名前（雨）かキー（Rain）
+  assert.deepEqual(ck('legs', '天気', `${w[0]}:足0.7/${w[1]}:通れない`), []);
   assert.ok(ck('legs', '天気', '霰:足0.7').length);
-  assert.deepEqual(ck('requests', '依頼主', '住人:商人|役所'), []);
+  assert.deepEqual(ck('requests', '依頼主', '住人:Farmer|役所'), []);
   assert.ok(ck('requests', '依頼主', '住人:魔王').length);
   assert.deepEqual(ck('requests', '日数', '3-5'), []);
   assert.deepEqual(ck('requests', '日数', '往復'), []);

@@ -136,3 +136,7 @@ dialog label.inline { margin-top: 8px; }
 /* この列でほかの行がもう使っている候補は薄く */
 #pick-list .cand.used { opacity: .55; }
 #pick-list .cand.used small { color: #8a5a1c; }
+.lab .keylabel { margin-left: .4em; color: #6b5a3a; font-weight: normal; }
+.box.moved .movedrow { display: flex; gap: .6em; align-items: baseline; padding: .2em 0; }
+.box.moved .movedrow .lab { min-width: 5em; color: #6b5a3a; }
+.box.moved .go { text-align: left; }

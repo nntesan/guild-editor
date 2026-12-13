@@ -67,6 +67,15 @@ export class Model {
     this.usedBy = new Map();    // 文の id・キー → [{ path, key, how }]
     this.words = new Map();     // 日本語の名前 → [{ path, key }]
     const push = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
+    // 文面4：表の名前・説明は文の表（name・word・line）にある。data/textcols.tsv が 表・列 → 文の表・欄・キーの列
+    this.textcols = new Map();   // 表 → [{ col, file, field, keyCols }]
+    const tc = this.byName?.get('textcols');
+    if (tc) for (const l of rows(tc.t)) {
+      const v = Object.fromEntries(tc.t.header.map((h, i) => [h, (l.cells[i] ?? '').trim()]));
+      if (!v['表']) continue;
+      if (!this.textcols.has(v['表'])) this.textcols.set(v['表'], []);
+      this.textcols.get(v['表']).push({ col: v['列'], file: v['文の表'], field: v['欄'], keyCols: (v['キー'] || 'キー').split('.') });
+    }
     for (const tb of this.tables.values()) {
       const t = tb.t;
       const idc = tb.kind === 'data' ? keyColumn(t) : 0;
@@ -77,6 +86,22 @@ export class Model {
         if (tb.kind === 'tx') push(this.tx, id, { path: tb.path, key: l.key });
         else if (tb.kind === 'data') push(this.keys, id, { path: tb.path, key: l.key });
         for (const i of nameCols) { const w = (l.cells[i] ?? '').trim(); if (w) push(this.words, w, { path: tb.path, key: l.key }); }
+      }
+    }
+    // 文の表へ移した名前も、日本語の名前の辞書に（「長剣」で items の Sword_Long が出る）
+    this.keyLabels = new Map();   // キー → 名前（列の名前がキーの所：goals の Earn・climates の Rain など）
+    this.textOwner = new Map();   // 文の id（items.Sword_Long.name）→ 元の表の行 { path, key, col }
+    for (const [name, list] of this.textcols) {
+      const tb = this.byName.get(name);
+      if (!tb) continue;
+      for (const l of rows(tb.t)) for (const d of list) { const id = this.textId(tb, l, d.field); if (id) this.textOwner.set(id, { path: tb.path, key: l.key, col: d.col }); }
+      if (!list.some(x => x.field === 'name')) continue;
+      for (const l of rows(tb.t)) {
+        const w = this.rowText(tb, l, 'name');
+        if (!w) continue;
+        push(this.words, w, { path: tb.path, key: l.key });
+        const k = this.textKey(tb, l, 'name');
+        if (k && !k.includes('.') && !this.keyLabels.has(k)) this.keyLabels.set(k, w);
       }
     }
     // 参照：{>id}・きっかけの #id・データの表の英字のキー
@@ -134,6 +159,28 @@ export class Model {
   targets(ref) {
     if (ref.type === 'tx') return this.tx.get(ref.target) ?? [];
     return this.keys.get(ref.target) ?? [];
+  }
+
+  /** 文の表へ移した欄の id（items.Sword_Long.name）。移していなければ null。 */
+  textId(tb, l, field) {
+    const k = this.textKey(tb, l, field);
+    return k === null ? null : `${tb.name}.${k}.${field}`;
+  }
+  textKey(tb, l, field) {
+    const d = this.textcols.get(tb.name)?.find(x => x.field === field);
+    if (!d) return null;
+    const parts = d.keyCols.map(c => (l.cells[col(tb.t, c)] ?? '').trim());
+    if (parts.some(x => !x)) return null;
+    return parts.join('.').replace(/\//g, '_');
+  }
+  /** 行の名前・説明（文の表から）。なければ ''。 */
+  rowText(tb, l, field) {
+    const id = this.textId(tb, l, field);
+    return id ? this.txText(id) ?? '' : '';
+  }
+  /** 移した欄の一覧（行の画面に出す）：[{ col, field, id }]。 */
+  movedCols(tb, l) {
+    return (this.textcols.get(tb.name) ?? []).map(d => ({ col: d.col, field: d.field, id: this.textId(tb, l, d.field) })).filter(x => x.id);
   }
 
   /** 文の表の id の最初の行の text（見本の「自分」など）。 */
