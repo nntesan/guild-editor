@@ -137,3 +137,14 @@ test('欄の決まり：知らない語は誤り、候補にある語は通る',
   assert.deepEqual(checkCell(m, tb, 'スキル', spec, 'Bow/Dagger'), []);
   assert.ok(checkCell(m, tb, 'スキル', spec, 'Bow/Dagger/test')[0].includes('test'));
 });
+
+test('二つ名のスキル：まだ行にないスキルも全部候補、コードの語 Infamy も通る', async () => {
+  const { checkCell, candidates } = await import('../js/columns.js');
+  const m = new Model(files);
+  const tb = m.tableByName('epithets');
+  const spec = m.spec(tb, 'スキル');
+  const cs = candidates(m, tb, 'スキル', spec).map(c => c.value);
+  assert.ok(cs.includes('Swimming') && cs.includes('Infamy'));
+  assert.deepEqual(checkCell(m, tb, 'スキル', spec, 'Infamy'), []);
+  assert.ok(checkCell(m, tb, 'スキル', spec, 'Swim')[0].includes('Swim'));
+});

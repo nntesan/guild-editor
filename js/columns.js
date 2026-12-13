@@ -29,7 +29,8 @@ export function parseKind(kind, sep, desc) {
   const type = i < 0 ? k : k.slice(0, i);
   const arg = i < 0 ? '' : k.slice(i + 1);
   const spec = { type, sep, desc, withValue, valueSep, raw: kind };
-  if (type === '表') { const [tb, c] = arg.split('.'); spec.table = tb; spec.column = c ?? null; }
+  // 「表:skills|Infamy|*」：表のキーに加えて、コードが知っている語（Infamy など）も入れられる
+  if (type === '表') { const [t0, ...extra] = arg.split('|'); const [tb, c] = t0.split('.'); spec.table = tb; spec.column = c ?? null; spec.extra = extra.filter(Boolean); }
   if (type === '一覧') spec.list = arg.split('|').filter(Boolean);
   spec.strict = type === '表' || type === '一覧' || type === '旗' || type === '数' || type === '範囲' || type === '文id';
   spec.pick = !['文', 'キー', '数'].includes(type);
@@ -71,6 +72,14 @@ export function candidates(model, tb, column, spec) {
   if (spec.type === '一覧') return spec.list.map(v => ({ value: v, label: '', desc: '' }));
   if (spec.type === '旗') return [{ value: '1', label: 'はい', desc: '' }];
   if (spec.type === '表') {
+    const extra = (spec.extra ?? []).map(v => ({ value: v, label: '', desc: 'コードが知っている語' }));
+    return tableCandidates(model, spec).concat(extra);
+  }
+  return otherCandidates(model, tb, column, spec);
+}
+
+function tableCandidates(model, spec) {
+  {
     const target = model.tableByName(spec.table);
     if (!target) return [];
     const t = target.t;
@@ -94,6 +103,9 @@ export function candidates(model, tb, column, spec) {
     }
     return out;
   }
+}
+
+function otherCandidates(model, tb, column, spec) {
   if (spec.type === '文id') return [...model.tx.keys()].map(id => ({ value: id, label: model.txText(id) ?? '', desc: '' }));
   // 語・式・範囲：今の表のこの列に出てくる語
   const ci = col(tb.t, column);
