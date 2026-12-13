@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2b2620">
+<title>Guild 表のエディタ</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <button id="btn-menu" class="icon only-narrow" title="表の一覧">☰</button>
+  <h1>表のエディタ</h1>
+  <span id="status" class="status"></span>
+  <span class="grow"></span>
+  <button id="btn-conflicts" class="warn" hidden></button>
+  <button id="btn-pull">取ってくる</button>
+  <button id="btn-send" class="primary">送る</button>
+  <button id="btn-settings" class="icon" title="設定">⚙</button>
+</header>
+<main id="panes" class="panes" data-show="list">
+  <nav id="pane-tables" class="pane">
+    <input id="search" type="search" placeholder="検索（id・文・名前）" autocomplete="off">
+    <div id="tables" class="tables"></div>
+  </nav>
+  <section id="pane-list" class="pane">
+    <div class="filters">
+      <span id="list-title" class="list-title"></span>
+      <select id="f-state"><option value="">状態：全部</option><option>仮</option><option>確</option><option>未使用</option></select>
+      <label><input id="f-edited" type="checkbox">直した行</label>
+      <label><input id="f-errors" type="checkbox">誤りのある行</label>
+    </div>
+    <div id="rows" class="rows"></div>
+  </section>
+  <section id="pane-detail" class="pane">
+    <div id="detail" class="detail"></div>
+  </section>
+</main>
+<div id="welcome" class="welcome" hidden></div>
+
+<dialog id="dlg-settings">
+  <form method="dialog">
+    <h2>設定</h2>
+    <label>GitHub のトークン<input id="s-token" type="password" autocomplete="off" placeholder="github_pat_…"></label>
+    <p class="hint">細かい権限のトークン（対象は guild だけ・Contents の読み書き）。このタブレットの中にだけしまう。</p>
+    <label>リポジトリ<input id="s-repo" placeholder="nntesan/guild"></label>
+    <label>枝<input id="s-branch" placeholder="main"></label>
+    <label class="check"><input id="s-confirm" type="checkbox">文を直した行を 確 にする</label>
+    <menu><button value="cancel">やめる</button><button id="s-save" value="ok" class="primary">しまう</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-send">
+  <form method="dialog">
+    <h2>送る</h2>
+    <div id="send-list" class="send-list"></div>
+    <label>コミットの文<input id="send-msg"></label>
+    <div id="send-result" class="send-result"></div>
+    <menu><button value="cancel">閉じる</button><button id="send-go" value="go" class="primary">main へ送る</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-conflicts">
+  <form method="dialog">
+    <h2>食い違い</h2>
+    <p class="hint">取ってくる間に、同じ行がほかで変わっていた。どちらの文にするか選ぶ。</p>
+    <div id="conflict-list"></div>
+    <menu><button value="close">閉じる</button></menu>
+  </form>
+</dialog>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

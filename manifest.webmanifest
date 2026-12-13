@@ -1,0 +1,11 @@
+{
+  "name": "Guild 表のエディタ",
+  "short_name": "表のエディタ",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f6f1e7",
+  "theme_color": "#2b2620",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

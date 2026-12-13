@@ -1,0 +1,32 @@
+# 表のエディタ（道具1）
+
+Guild の表（`GuildSim/data` の .tsv と Unity の演出表）を、ブラウザで直して GitHub の main へ送る道具。旅先の Android タブレットでも、家の PC でも同じものを使う。設計は `GuildSim/docs/design-table-editor.md`。
+
+- 素の HTML・CSS・JS（ビルドなし）。`index.html` を https の場所に置けば動く（GitHub Pages を予定）。
+- 表はこのリポジトリに入れない。開いた後に、設定で貼ったトークンで GitHub から読む。
+- しまい場所はブラウザの IndexedDB（取ってきた表・送っていない直し・設定）。電波がなくても開ける（Service Worker）。
+
+## ファイル
+
+| ファイル | 中身 |
+|---|---|
+| `js/tsv.js` | 表の読み書き。直していない行は一字も変えない |
+| `js/edits.js` | 直しの記録と、行の鍵ごとの当てはめ（混ぜ・食い違い） |
+| `js/model.js` | 表の全体と相互参照の索引（`#id`・`{>id}`・英字のキー・日本語の名前） |
+| `js/check.js` | 誤り（`--text-check` の、表だけで分かる部分） |
+| `js/sample.js` | 見本の文（`{who:は}` など、`Tx.Fill` と同じ決まり） |
+| `js/workspace.js` | 取ってくる・直す・送る（画面から切り離してある） |
+| `js/github.js` | GitHub の Git Data API |
+| `js/app.js` | 画面 |
+
+## 試験
+
+```
+GUILD_REPO=../guild node --test test/*.test.mjs
+```
+
+`guild` のリポジトリ（`GUILD_REPO`、なければ隣の `../guild`）の今の表を全部読んで書き戻し、一字も変わらないことも確かめる。
+
+## 手元で開く
+
+https でなくても `localhost` なら動く：`npx serve .` などで開き、設定にトークンを貼る。

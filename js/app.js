@@ -1,0 +1,524 @@
+// 画面。表の写しと直しは Workspace が持ち、ここは見せ方と操作だけ。
+import * as store from './store.js';
+import { Workspace } from './workspace.js';
+import { GitHub } from './github.js';
+import { rows, col, cellsByName, unescapeCell, escapeCell } from './tsv.js';
+import { HOLE_RX, argKinds } from './model.js';
+import { checkAll, checkRow } from './check.js';
+import { samples } from './sample.js';
+import { sameValues } from './edits.js';
+
+const $ = id => document.getElementById(id);
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'text') e.textContent = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return e;
+};
+
+const LIST_LIMIT = 400;
+const ws = new Workspace(store);
+let settings = { token: '', repo: 'nntesan/guild', branch: 'main', confirm: true };
+let problems = new Map();      // path → Map key → [誤り]
+const ui = { path: null, key: null, query: '', history: [] };
+
+// ───────── 始まり ─────────
+
+async function start() {
+  settings = { ...settings, ...((await store.get('settings')) ?? {}) };
+  await ws.load();
+  refreshProblems();
+  bind();
+  readHash();
+  render();
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  window.addEventListener('online', renderStatus);
+  window.addEventListener('offline', renderStatus);
+}
+
+function gh() {
+  const [owner, repo] = (settings.repo || 'nntesan/guild').split('/');
+  return new GitHub({ token: settings.token, owner, repo, branch: settings.branch || 'main' });
+}
+
+function refreshProblems() { problems = ws.model ? checkAll(ws.model) : new Map(); }
+
+function bind() {
+  $('btn-pull').onclick = pull;
+  $('btn-send').onclick = openSend;
+  $('btn-settings').onclick = openSettings;
+  $('btn-conflicts').onclick = openConflicts;
+  $('btn-menu').onclick = () => show('tables');
+  $('search').addEventListener('input', debounce(() => { ui.query = $('search').value.trim(); renderRows(); if (ui.query) show('list'); }, 200));
+  for (const id of ['f-state', 'f-edited', 'f-errors']) $(id).onchange = renderRows;
+  $('s-save').onclick = saveSettings;
+  $('send-go').onclick = e => { e.preventDefault(); doSend(); };
+  window.addEventListener('hashchange', () => { readHash(); renderRows(); renderDetail(); });
+}
+
+function debounce(f, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; }
+
+// ───────── 場所（URL の # で、行に直接飛べる） ─────────
+
+function readHash() {
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (!h || !ws.model) return;
+  const p = new URLSearchParams(h.includes('=') ? h : '');
+  if (p.get('t')) { ui.path = p.get('t'); ui.key = p.get('k'); return; }
+  const hit = ws.model.tx.get(h)?.[0] ?? ws.model.keys.get(h)?.[0];
+  if (hit) { ui.path = hit.path; ui.key = hit.key; }
+}
+
+function go(path, key, push = true) {
+  if (push && ui.path && ui.key && !(ui.path === path && ui.key === key)) ui.history.push({ path: ui.path, key: ui.key });
+  ui.path = path; ui.key = key;
+  history.replaceState(null, '', '#' + new URLSearchParams({ t: path, k: key }).toString());
+  renderTables(); renderRows(); renderDetail();
+  show('detail');
+  scrollRowIntoView();
+}
+
+function back() {
+  const h = ui.history.pop();
+  if (h) go(h.path, h.key, false);
+}
+
+function show(which) { $('panes').dataset.show = which; }
+
+// ───────── 描く ─────────
+
+function render() {
+  renderStatus();
+  const empty = !ws.model;
+  $('welcome').hidden = !empty;
+  if (empty) renderWelcome();
+  renderTables(); renderRows(); renderDetail();
+}
+
+function renderStatus() {
+  const n = ws.edits.length;
+  $('btn-send').textContent = n ? `送る（${n}）` : '送る';
+  $('btn-send').disabled = n === 0;
+  const c = ws.conflicts.length;
+  $('btn-conflicts').hidden = c === 0;
+  $('btn-conflicts').textContent = `食い違い ${c}`;
+  const s = ws.snapshot;
+  const when = s?.at ? new Date(s.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+  $('status').textContent = `${navigator.onLine ? '' : '電波なし・'}取ってきた：${when}${s ? '（' + s.head.slice(0, 7) + '）' : ''}`;
+}
+
+function renderWelcome() {
+  const w = $('welcome');
+  w.replaceChildren(
+    el('h2', { text: 'はじめに' }),
+    el('ol', {},
+      el('li', { text: '右上の ⚙ で、GitHub のトークンを貼る。' }),
+      el('li', { text: '「取ってくる」で main の表をこのタブレットにしまう（電波のない所でも直せるようになる）。' }),
+      el('li', { text: '直したら「送る」で main へコミットする。家の PC では pull.bat で入る。' })),
+    el('p', { class: 'hint', text: '直しはタブレットの中に貯まる。送るまでは main は変わらない。' }));
+}
+
+function renderTables() {
+  const box = $('tables');
+  if (!ws.model) { box.replaceChildren(); return; }
+  const editedPaths = new Set(ws.edits.map(e => e.path));
+  const groups = { tx: '文の表', triggers: 'きっかけ', stage: '演出', data: 'データの表' };
+  const kids = [];
+  let last = null;
+  for (const tb of ws.model.list()) {
+    if (tb.kind !== last) { kids.push(el('div', { class: 'group', text: groups[tb.kind] ?? tb.kind })); last = tb.kind; }
+    const pm = problems.get(tb.path);
+    const errs = pm ? [...pm.values()].flat().filter(p => p.level === 'err').length : 0;
+    kids.push(el('button', { class: tb.path === ui.path && !ui.query ? 'sel' : '', onclick: () => { ui.path = tb.path; ui.query = ''; $('search').value = ''; renderTables(); renderRows(); show('list'); } },
+      tb.name,
+      editedPaths.has(tb.path) ? el('span', { class: 'dot edited', title: '直した行がある' }) : null,
+      errs ? el('span', { class: 'dot err', title: `誤り ${errs}` }) : null,
+      el('span', { class: 'n', text: rows(tb.t).length })));
+  }
+  box.replaceChildren(...kids);
+}
+
+/** 行の一覧に出す一行の文（文の表は text、データの表は 名前・説明 など）。 */
+function preview(tb, l) {
+  const pick = ['text', '名前', '文', '説明', 'name', 'memo'];
+  for (const n of pick) { const i = col(tb.t, n); if (i >= 0 && l.cells[i]) return unescapeCell(l.cells[i]); }
+  return l.cells.slice(1).filter(Boolean).join('　');
+}
+
+function rowMatches(tb, l, q) {
+  if (!q) return true;
+  const lq = q.toLowerCase();
+  return l.cells.some(c => c.toLowerCase().includes(lq)) || unescapeCell(l.cells[col(tb.t, 'text')] ?? '').includes(q);
+}
+
+function renderRows() {
+  const box = $('rows');
+  if (!ws.model) { box.replaceChildren(); $('list-title').textContent = ''; return; }
+  const st = $('f-state').value, onlyEdited = $('f-edited').checked, onlyErr = $('f-errors').checked;
+  const edited = new Set(ws.edits.map(e => e.path + '\u0000' + e.key));
+  const tables = ui.query ? ws.model.list() : [ws.model.table(ui.path)].filter(Boolean);
+  // 日本語の名前の辞書（「長剣」→ items の Sword_Long）
+  const dictHits = ui.query ? (ws.model.words.get(ui.query) ?? []) : [];
+  const out = [];
+  let count = 0;
+  const pushRow = (tb, l) => {
+    count++;
+    if (out.length >= LIST_LIMIT) return;
+    const ps = problems.get(tb.path)?.get(l.key) ?? [];
+    const stI = col(tb.t, 'state');
+    const state = stI >= 0 ? l.cells[stI] : '';
+    out.push(el('button', { class: 'row' + (tb.path === ui.path && l.key === ui.key ? ' sel' : ''), 'data-key': l.key, onclick: () => go(tb.path, l.key) },
+      el('div', { class: 'id' },
+        ui.query ? el('span', { class: 'badge', text: tb.name }) : null,
+        l.key,
+        state ? el('span', { class: 'badge' + (state === '確' ? ' kaku' : ''), text: state }) : null,
+        edited.has(tb.path + '\u0000' + l.key) ? el('span', { class: 'dot edited', title: '直した' }) : null,
+        ps.some(p => p.level === 'err') ? el('span', { class: 'dot err', title: '誤り' }) : ps.length ? el('span', { class: 'dot note', title: '気づき' }) : null),
+      el('div', { class: 'tx', text: preview(tb, l) })));
+  };
+  for (const h of dictHits) { const tb = ws.model.table(h.path); const l = ws.model.line(h.path, h.key); if (l) pushRow(tb, l); }
+  const dictSet = new Set(dictHits.map(h => h.path + '\u0000' + h.key));
+  for (const tb of tables) {
+    const stI = col(tb.t, 'state');
+    for (const l of rows(tb.t)) {
+      if (dictSet.has(tb.path + '\u0000' + l.key)) continue;
+      if (st && (stI < 0 || l.cells[stI] !== st)) continue;
+      if (onlyEdited && !edited.has(tb.path + '\u0000' + l.key)) continue;
+      if (onlyErr && !(problems.get(tb.path)?.get(l.key)?.some(p => p.level === 'err'))) continue;
+      if (!rowMatches(tb, l, ui.query)) continue;
+      pushRow(tb, l);
+    }
+  }
+  $('list-title').textContent = ui.query ? `「${ui.query}」${count} 行` : `${ws.model.table(ui.path)?.name ?? '表を選ぶ'}　${count} 行`;
+  if (count > LIST_LIMIT) out.push(el('div', { class: 'more', text: `ほか ${count - LIST_LIMIT} 行。検索や絞り込みで狭める。` }));
+  if (!out.length) out.push(el('div', { class: 'empty', text: ui.path || ui.query ? '合う行がない' : '左の一覧から表を選ぶ' }));
+  box.replaceChildren(...out);
+}
+
+function scrollRowIntoView() {
+  const r = $('rows').querySelector('.row.sel');
+  if (r) r.scrollIntoView({ block: 'nearest' });
+}
+
+// ───────── 行の詳しい欄 ─────────
+
+function renderDetail() {
+  const box = $('detail');
+  const tb = ws.model?.table(ui.path);
+  const l = tb && ui.key ? ws.model.line(ui.path, ui.key) : null;
+  if (!l) { box.replaceChildren(el('div', { class: 'empty', text: ws.model ? '行を選ぶ' : '' })); return; }
+  const t = tb.t;
+  const values = cellsByName(t, l);
+  const edit = ws.edits.find(e => e.path === tb.path && e.key === l.key);
+  const id = (l.cells[0] ?? '').trim();
+  const kids = [];
+
+  kids.push(el('div', { class: 'crumbs' },
+    el('button', { class: 'only-narrow', onclick: () => show('list'), text: '一覧' }),
+    ui.history.length ? el('button', { onclick: back, text: '← 戻る' }) : null,
+    el('span', { class: 'tname', text: tb.name }),
+    el('span', { class: 'key', text: l.key }),
+    edit ? el('span', { class: 'dot edited', title: '直した' }) : null));
+
+  // 揺れ（同じ id の行）
+  if (tb.kind === 'tx') {
+    const sibs = rows(t).filter(r => (r.cells[0] ?? '').trim() === id);
+    if (sibs.length > 1) kids.push(el('div', { class: 'variants' }, sibs.map((s, i) =>
+      el('button', { class: s.key === l.key ? 'sel' : '', onclick: () => go(tb.path, s.key, false), text: `揺れ ${i + 1}` }))));
+  }
+
+  // 欄
+  const textCol = (tb.kind === 'tx' || tb.kind === 'triggers') ? 'text' : null;
+  for (const h of t.header) {
+    const big = h === textCol || h === 'memo' || h === '説明' || h === 'if';
+    const raw = values[h] ?? '';
+    const shown = h === textCol && tb.kind === 'tx' ? unescapeCell(raw) : raw;
+    const before = edit?.base ? (edit.base[h] ?? '') : raw;
+    const input = big
+      ? el('textarea', { rows: h === textCol ? 4 : 2, 'data-col': h })
+      : el('input', { 'data-col': h, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+    input.value = shown;
+    const commit = () => {
+      let v = input.value;
+      if (h === textCol && tb.kind === 'tx') v = escapeCell(v);
+      else v = v.replace(/\t/g, ' ').replace(/\r?\n/g, ' ');
+      if (v === (cellsByName(t, ws.model.line(tb.path, l.key) ?? l)[h] ?? '')) return;
+      const mine = { ...cellsByName(t, l), [h]: v };
+      if (settings.confirm && tb.kind === 'tx' && h === 'text' && mine.state === '仮') mine.state = '確';
+      saveEdit(tb, l, mine);
+    };
+    input.addEventListener('change', commit);
+    if (h === textCol) input.addEventListener('input', debounce(() => renderReading(tb, l, input.value), 150));
+    const field = el('div', { class: 'field' + (before !== raw ? ' changed' : '') },
+      el('div', { class: 'lab' }, h, before !== raw ? el('span', { class: 'badge', text: '直した' }) : null),
+      input);
+    // データの表：欄の中の参照
+    if (h !== textCol && h !== t.header[0]) {
+      const refs = ws.model.refsIn(tb, h, raw);
+      if (refs.length) field.append(el('div', { class: 'chips' }, refs.map(r => refChip(r))));
+    }
+    kids.push(field);
+    if (h === textCol) kids.push(el('div', { id: 'reading-slot' }));
+  }
+
+  // 使っている所
+  const uses = [...(ws.model.usedBy.get(id) ?? []), ...(id.endsWith('.pc') ? ws.model.usedBy.get(id.slice(0, -3)) ?? [] : [])];
+  const code = ws.model.usage[id] ?? [];
+  kids.push(el('div', { class: 'box uses' }, el('h3', { text: `使っている所（${uses.length + code.length}）` }),
+    uses.length + code.length === 0 ? el('div', { class: 'hint', text: Object.keys(ws.model.usage).length ? '見つからない' : '表の中では見つからない（コードの使い所の索引はまだない）' }) : null,
+    uses.map(u => el('button', { onclick: () => go(u.path, u.key) }, `${ws.model.table(u.path).name} › ${u.key}`, u.how ? el('span', { class: 'badge', text: u.how }) : null)),
+    code.map(c => el('div', { class: 'code', text: c }))));
+
+  // 誤り
+  const ps = problems.get(tb.path)?.get(l.key) ?? [];
+  if (ps.length) kids.push(el('div', { class: 'box probs' }, el('h3', { text: '誤り・気づき' }), ps.map(p => el('div', { class: p.level, text: (p.level === 'err' ? '× ' : '・ ') + p.msg }))));
+
+  // 手
+  const acts = el('div', { class: 'actions' });
+  const stI = col(t, 'state');
+  if (stI >= 0) for (const s of ['仮', '確', '未使用']) if (values.state !== s) acts.append(el('button', { onclick: () => saveEdit(tb, l, { ...cellsByName(t, l), state: s }), text: `${s} にする` }));
+  if (tb.kind === 'tx') acts.append(el('button', { onclick: () => addVariant(tb, l), text: '揺れを足す' }));
+  acts.append(el('button', { onclick: () => addRow(tb, l), text: '下に行を足す' }));
+  if (edit) acts.append(el('button', { onclick: () => revert(edit), text: '直しを取り消す' }));
+  acts.append(el('button', { class: 'warn', onclick: () => removeRow(tb, l), text: '行を消す' }));
+  kids.push(acts);
+
+  box.replaceChildren(...kids);
+  if (textCol) renderReading(tb, l, tb.kind === 'tx' ? unescapeCell(values[textCol] ?? '') : values[textCol] ?? '');
+}
+
+function refChip(r) {
+  const tg = ws.model.targets(r);
+  return el('button', { class: 'chip ' + (tg.length ? 'ref' : 'bad'), onclick: () => tg.length && go(tg[0].path, tg[0].key), text: (r.type === 'tx' ? '→ ' : '→ ') + r.target + (tg.length > 1 ? `（${tg.length}）` : '') });
+}
+
+/** 文の読み：差し込みと参照に色を付け、触れると説明・飛び先。見本の文も。 */
+function renderReading(tb, l, text) {
+  const slot = document.getElementById('reading-slot');
+  if (!slot) return;
+  const values = cellsByName(tb.t, l);
+  const kinds = argKinds(values.args);
+  const memo = values.memo ?? '';
+  const reading = el('div', { class: 'reading' });
+  const info = el('div', { class: 'holeinfo' });
+  // triggers の #id
+  if (tb.kind === 'triggers' && text.startsWith('#')) {
+    const r = { target: text.slice(1).trim(), type: 'tx' };
+    const tg = ws.model.targets(r);
+    reading.append(el('span', { class: 'ref', onclick: () => tg.length && go(tg[0].path, tg[0].key), text }));
+    const t2 = ws.model.txText(r.target);
+    if (t2 != null) reading.append(el('div', { class: 'hint', text: '→ ' + t2 }));
+  } else {
+    let i = 0;
+    const pieces = [];
+    const rx = /(\{\{|\}\})|(\{[^{}]*\})|(\[[^\]]*\])/g;
+    for (const m of text.matchAll(rx)) {
+      if (m.index > i) pieces.push(document.createTextNode(text.slice(i, m.index)));
+      const s = m[0];
+      if (m[1]) pieces.push(document.createTextNode(s[0]));
+      else if (m[2]) {
+        const h = s.slice(1, -1);
+        if (h.startsWith('>')) {
+          const tg = ws.model.targets({ target: h.slice(1), type: 'tx' });
+          pieces.push(el('span', { class: 'ref', onclick: () => tg.length && go(tg[0].path, tg[0].key), text: s }));
+        } else {
+          const name = h.split(':')[0];
+          const ok = tb.kind !== 'tx' || name in kinds;
+          pieces.push(el('span', { class: 'hole' + (ok ? '' : ' bad'), onclick: () => { info.textContent = holeInfo(h, kinds, memo, ok); }, text: s }));
+        }
+      } else pieces.push(el('span', { class: 'cmd', text: s }));
+      i = m.index + s.length;
+    }
+    if (i < text.length) pieces.push(document.createTextNode(text.slice(i)));
+    reading.append(...pieces);
+  }
+  const kids = [el('h3', { text: '読み（色の所を触ると説明・飛び先）' }), reading, info];
+  // 差し込みの一覧
+  if (tb.kind === 'tx' && Object.keys(kinds).length) kids.push(el('div', { class: 'chips' }, Object.entries(kinds).map(([n, k]) => el('span', { class: 'badge', text: `{${n}} ${kindWord(k)}` }))));
+  const box = el('div', { class: 'box' }, ...kids);
+  const out = [box];
+  if (tb.kind === 'tx') {
+    const id = (l.cells[0] ?? '').trim();
+    const pcText = !id.endsWith('.pc') ? ws.model.txText(id + '.pc') : null;
+    const ss = samples(text, values.args, { lookup: x => ws.model.txText(x), me: ws.model.txText('ui.quest.who.me') ?? '自分', pcText });
+    out.push(el('div', { class: 'box samples' }, el('h3', { text: '見本の文' }), ss.map(s => el('div', { class: s.me ? 'me' : '', text: s.text }))));
+    const live = checkRow(ws.model, tb, { ...l, cells: l.cells.map((c, i) => tb.t.header[i] === 'text' ? escapeCell(text) : c) }).filter(p => p.col === 'text');
+    if (live.length) out.push(el('div', { class: 'box probs' }, el('h3', { text: 'いま書いている文の誤り' }), live.map(p => el('div', { class: p.level, text: '× ' + p.msg }))));
+  }
+  slot.replaceChildren(...out);
+}
+
+function kindWord(k) { return { person: '人', num: '数', town: '町', str: '語' }[k] ?? k; }
+
+function holeInfo(h, kinds, memo, ok) {
+  const [name, mod] = h.split(':');
+  if (!ok) return `{${name}} は args にない。使える差し込み：${Object.keys(kinds).map(k => '{' + k + '}').join('・') || 'なし'}`;
+  let s = `{${name}}：${kindWord(kinds[name] ?? 'str')}`;
+  if (mod) {
+    if (/^[ぁ-ゖ]{1,2}$/.test(mod)) s += `。助詞つき：他人なら「名${mod}」、主人公なら${'はがも'.includes(mod) && mod.length === 1 ? '何も出ない' : '「自分' + mod + '」'}`;
+    else if (mod.includes('|')) s += '。見えている性で選ぶ：男|女|どちらでもない';
+    else s += `。書き方 :${mod}`;
+  }
+  const m = memo.match(new RegExp(`${name}＝([^、。]*)`));
+  if (m) s += `。memo：${m[1]}`;
+  return s;
+}
+
+// ───────── 直す ─────────
+
+async function saveEdit(tb, l, mine) {
+  const base = cellsByName(tb.t, l);
+  if (sameValues(base, mine)) return;
+  await ws.edit({ path: tb.path, key: l.key, base, mine });
+  afterEdit();
+}
+
+async function addVariant(tb, l) {
+  const id = (l.cells[0] ?? '').trim();
+  const sibs = rows(tb.t).filter(r => (r.cells[0] ?? '').trim() === id);
+  const last = sibs[sibs.length - 1];
+  const v = cellsByName(tb.t, l);
+  const mine = { ...v, text: v.text, weight: '', state: '仮' };
+  const key = `${id}#${sibs.length + 1}`;
+  await ws.edit({ path: tb.path, key, base: null, mine, after: last.key });
+  afterEdit();
+  go(tb.path, key, true);
+}
+
+async function addRow(tb, l) {
+  const id = prompt('新しい行の id（キー）', '');
+  if (!id) return;
+  if (rows(tb.t).some(r => (r.cells[0] ?? '').trim() === id.trim())) { alert('その id はもうある。揺れなら「揺れを足す」で'); return; }
+  const mine = {};
+  for (const h of tb.t.header) mine[h] = '';
+  mine[tb.t.header[0]] = id.trim();
+  if ('state' in mine) mine.state = '仮';
+  await ws.edit({ path: tb.path, key: id.trim(), base: null, mine, after: l.key });
+  afterEdit();
+  go(tb.path, id.trim(), true);
+}
+
+async function removeRow(tb, l) {
+  if (!confirm(`${l.key} を消す？（送るまでは取り消せる）`)) return;
+  await ws.edit({ path: tb.path, key: l.key, base: cellsByName(tb.t, l), mine: null });
+  ui.key = null;
+  afterEdit();
+}
+
+async function revert(edit) {
+  const i = ws.edits.indexOf(edit);
+  if (i >= 0) ws.edits.splice(i, 1);
+  ws.rebuild();
+  await ws.save();
+  afterEdit();
+}
+
+function afterEdit() {
+  refreshProblems();
+  renderStatus(); renderTables(); renderRows(); renderDetail();
+}
+
+// ───────── 取ってくる・送る ─────────
+
+async function pull() {
+  if (!settings.token) { openSettings(); return; }
+  const b = $('btn-pull');
+  b.disabled = true;
+  try {
+    const r = await ws.pull(gh(), (d, n) => { b.textContent = `${d}/${n}`; });
+    refreshProblems();
+    if (!ui.path) ui.path = ws.model.list()[0]?.path ?? null;
+    readHash();
+    render();
+    toast(r.changed ? `${r.changed} 個の表が新しくなった` : 'main は変わっていない');
+  } catch (e) {
+    toast(e.message || String(e));
+  } finally {
+    b.disabled = false; b.textContent = '取ってくる';
+  }
+}
+
+function openSend() {
+  const list = $('send-list');
+  const byPath = new Map();
+  for (const e of ws.edits) { if (!byPath.has(e.path)) byPath.set(e.path, []); byPath.get(e.path).push(e); }
+  list.replaceChildren(...[...byPath].map(([p, es]) => el('div', {}, `${ws.model.table(p)?.name ?? p}：`, es.map(e => (e.base === null ? '＋' : e.mine === null ? '－' : '') + e.key).join('、'))));
+  const names = [...byPath.keys()].map(p => ws.model.table(p)?.name ?? p);
+  $('send-msg').value = `表を直す（タブレット）：${names.join('・')} ${ws.edits.length} 行`;
+  $('send-result').replaceChildren();
+  $('send-go').disabled = false;
+  $('dlg-send').showModal();
+}
+
+async function doSend() {
+  const res = $('send-result');
+  const go_ = $('send-go');
+  if (!settings.token) { res.replaceChildren(el('div', { class: 'err', text: '設定でトークンを貼ってから' })); return; }
+  if (!navigator.onLine) { res.replaceChildren(el('div', { class: 'err', text: '電波がない。直しはタブレットにしまってあるので、つながってからもう一度' })); return; }
+  go_.disabled = true;
+  res.replaceChildren(el('div', { text: '送っている…' }));
+  try {
+    const r = await ws.send(gh(), $('send-msg').value || '表を直す（タブレット）');
+    refreshProblems();
+    render();
+    if (r.ok) res.replaceChildren(el('div', { class: 'ok', text: r.nothing ? '送るものがなかった' : `送った（${r.sha.slice(0, 7)}）。家の PC では pull.bat で入る。` }));
+    else if (r.conflicts) { $('dlg-send').close(); openConflicts(); }
+    else if (r.errors) res.replaceChildren(el('div', { class: 'err', text: '誤りのある行があるので送らなかった：' }), ...r.errors.map(e => el('div', { class: 'err' }, el('a', { href: '#' + new URLSearchParams({ t: e.edit.path, k: e.edit.key }), text: e.edit.key }), '：' + e.msg)));
+  } catch (e) {
+    res.replaceChildren(el('div', { class: 'err', text: e.message || String(e) }));
+  } finally {
+    go_.disabled = false;
+  }
+}
+
+function openConflicts() {
+  const list = $('conflict-list');
+  list.replaceChildren(...ws.conflicts.map(c => {
+    const e = c.edit;
+    const cols = new Set([...Object.keys(e.mine ?? {}), ...Object.keys(c.theirs ?? {})]);
+    const diff = [...cols].filter(k => (e.mine?.[k] ?? '') !== (c.theirs?.[k] ?? ''));
+    const side = (title, v) => el('div', { class: 'side' }, el('b', { text: title }), v === null ? '（行がない）' : diff.map(k => `${k}：${v[k] ?? ''}`).join('\n'));
+    return el('div', { class: 'conflict' },
+      el('div', { text: `${ws.model.table(e.path)?.name ?? e.path} › ${e.key}` }),
+      side('自分の直し', e.mine), side('main の今', c.theirs),
+      el('div', { class: 'actions' },
+        el('button', { class: 'primary', onclick: async ev => { ev.preventDefault(); await ws.settle(c, 'mine'); afterEdit(); openConflicts(); }, text: '自分の直しにする' }),
+        el('button', { onclick: async ev => { ev.preventDefault(); await ws.settle(c, 'theirs'); afterEdit(); openConflicts(); }, text: 'main の今にする' })));
+  }));
+  if (!ws.conflicts.length) list.replaceChildren(el('div', { class: 'hint', text: '食い違いはない' }));
+  if (!$('dlg-conflicts').open) $('dlg-conflicts').showModal();
+}
+
+// ───────── 設定 ─────────
+
+function openSettings() {
+  $('s-token').value = settings.token;
+  $('s-repo').value = settings.repo;
+  $('s-branch').value = settings.branch;
+  $('s-confirm').checked = !!settings.confirm;
+  $('dlg-settings').showModal();
+}
+
+async function saveSettings() {
+  settings = { token: $('s-token').value.trim(), repo: $('s-repo').value.trim() || 'nntesan/guild', branch: $('s-branch').value.trim() || 'main', confirm: $('s-confirm').checked };
+  await store.set('settings', settings);
+}
+
+let toastTimer;
+function toast(msg) {
+  let t = document.getElementById('toast');
+  if (!t) { t = el('div', { id: 'toast', style: 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;z-index:9;max-width:90vw' }); document.body.append(t); }
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 3500);
+}
+
+// 開発用：試験から中を見られるように
+window.__guild = { ws, ui, go };
+
+start();
