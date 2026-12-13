@@ -52,7 +52,9 @@ export function parseKind(kind, sep, desc) {
     if (filter) { const [fc, fv] = filter.split('='); spec.filter = { column: fc, value: fv }; }
   }
   if (type === '一覧') spec.list = arg.split('|').filter(Boolean);
-  spec.strict = type === '表' || type === '一覧' || type === '旗' || type === '数' || type === '範囲' || type === '文id';
+  // 「式:roles|skills|戦い」（判定1）：式の語の候補を表のキーから（表の名前でない語はコードが知っている語）。語は全部この中から
+  if (type === '式' && arg) spec.exprTables = arg.split('|').filter(Boolean);
+  spec.strict = type === '表' || type === '一覧' || type === '旗' || type === '数' || type === '範囲' || type === '文id' || !!spec.exprTables;
   spec.pick = !['文', 'キー', '数'].includes(type);
   return spec;
 }
@@ -106,6 +108,9 @@ function baseCandidates(model, tb, column, spec) {
     const extra = (spec.extra ?? []).map(v => ({ value: v, label: '', desc: 'コードが知っている語' }));
     return tableCandidates(model, spec).concat(extra);
   }
+  if (spec.exprTables) return spec.exprTables.flatMap(t => model.tableByName(t)
+    ? tableCandidates(model, { table: t, column: null }).map(c => ({ ...c, desc: c.desc || t }))
+    : [{ value: t, label: '', desc: 'コードが知っている語' }]);
   return otherCandidates(model, tb, column, spec);
 }
 
@@ -165,6 +170,11 @@ export function checkCell(model, tb, column, spec, cell) {
   if (!spec.strict) return out;
   const known = new Set(candidates(model, tb, column, spec).map(c => c.value));
   if (!known.size) return out;
+  if (spec.exprTables) {
+    for (const w of v.split(/[+|!()＋｜！（）]/).map(x => x.trim()).filter(Boolean))
+      if (!known.has(w)) out.push(`「${w}」は ${spec.exprTables.join('・')} にない`);
+    return out;
+  }
   for (const tk of tokens(spec, cell)) {
     if (known.has(tk.text) || known.has(tk.word)) { /* 候補にある */ }
     else if (spec.range && /^\d+(-\d+)?$/.test(tk.text)) { /* 3-5 のような幅 */ }

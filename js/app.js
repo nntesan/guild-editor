@@ -359,6 +359,7 @@ export function removeAtom(raw, start, end) {
 function kindLabel(spec) {
   if (spec.type === '表') return (spec.column ? `${spec.table}の${spec.column}` : `${spec.table}`) + (spec.sep ? ` を ${spec.sep} で` : '');
   if (spec.type === '一覧') return '選ぶ' + (spec.sep ? ` を ${spec.sep} で` : '');
+  if (spec.exprTables) return `式（${spec.exprTables.join('・')}）`;
   return spec.type + (spec.sep && spec.type !== '文' ? ` を ${spec.sep} で` : '');
 }
 
