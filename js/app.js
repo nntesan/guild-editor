@@ -284,13 +284,17 @@ function renderDetail() {
     if (h === textCol) kids.push(el('div', { id: 'reading-slot' }));
   }
 
-  // 使っている所
+  // 使っている所（表の中の参照と、コードの索引 data/editor/index.json）
   const uses = [...(ws.model.usedBy.get(id) ?? []), ...(id.endsWith('.pc') ? ws.model.usedBy.get(id.slice(0, -3)) ?? [] : [])];
-  const code = ws.model.usage[id] ?? [];
-  kids.push(el('div', { class: 'box uses' }, el('h3', { text: `使っている所（${uses.length + code.length}）` }),
-    uses.length + code.length === 0 ? el('div', { class: 'hint', text: Object.keys(ws.model.usage).length ? '見つからない' : '表の中では見つからない（コードの使い所の索引はまだない）' }) : null,
+  const code = ws.model.usage[id] ?? (id.endsWith('.pc') ? ws.model.usage[id.slice(0, -3)] : null) ?? [];
+  const evName = tb.kind === 'triggers' && (values.when ?? '').startsWith('event.') ? values.when.slice(6) : null;
+  const emits = evName ? ws.model.events?.[evName] ?? [] : [];
+  const noIndex = !Object.keys(ws.model.usage).length;
+  kids.push(el('div', { class: 'box uses' }, el('h3', { text: `使っている所（${uses.length + code.length + emits.length}）` }),
+    uses.length + code.length + emits.length === 0 ? el('div', { class: 'hint', text: noIndex ? '表の中では見つからない（コードの使い所の索引 data/editor/index.json がまだない）' : '見つからない（コードが id を組み立てて呼んでいるのかもしれない）' }) : null,
     uses.map(u => el('button', { onclick: () => go(u.path, u.key) }, `${ws.model.table(u.path).name} › ${u.key}`, u.how ? el('span', { class: 'badge', text: u.how }) : null)),
-    code.map(c => el('div', { class: 'code', text: c }))));
+    code.map(c => codeUse(c)),
+    emits.map(c => el('div', { class: 'code', text: `出来事 ${evName} を出す所：${c.at}${c.fn ? '（' + c.fn + '）' : ''}` }))));
 
   // 誤り
   const ps = problems.get(tb.path)?.get(l.key) ?? [];
@@ -377,6 +381,22 @@ function openPicker(title, cands, spec, onPick) {
   draw();
   dlg.showModal();
   setTimeout(() => q.focus(), 50);
+}
+
+/** コードの使い所一つ：ファイル:行（関数）と、同じ所で一緒に出る文（問いが先）。 */
+function codeUse(c) {
+  if (typeof c === 'string') return el('div', { class: 'code', text: c });
+  const asks = c.with.filter(x => /\.(ask|q|title|head)\d*$/.test(x) || x.includes('.ask'));
+  const others = c.with.filter(x => !asks.includes(x));
+  const link = x => {
+    const r = ws.model.tx.get(x)?.[0];
+    const t = ws.model.txText(x);
+    return el('button', { class: 'withtx', onclick: () => r && go(r.path, r.key) }, el('span', { class: 'wid', text: x }), t ? el('span', { text: '「' + t + '」' }) : null);
+  };
+  return el('div', { class: 'codeuse' },
+    el('div', { class: 'code', text: `${c.at}${c.fn ? '（' + c.fn + '）' : ''}` }),
+    asks.length ? el('div', { class: 'withgroup' }, el('small', { text: '一緒に出る問い' }), asks.map(link)) : null,
+    others.length ? el('details', { class: 'withgroup' }, el('summary', { text: `同じ所のほかの文（${others.length}）` }), others.map(link)) : null);
 }
 
 function refChip(r) {

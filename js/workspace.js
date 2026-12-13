@@ -32,7 +32,10 @@ export class Workspace {
     const usageText = Object.entries(this.snapshot.files).find(([p]) => p.endsWith('data/editor/index.json'))?.[1];
     let usage = null;
     try { usage = usageText ? JSON.parse(usageText) : null; } catch { usage = null; }
+    const events = usage?.events ?? {};
+    if (usage?.uses) usage = usage.uses;
     this.model = new Model(this.snapshot.files, usage);
+    this.model.events = events;
     this.conflicts = [];
     for (const [path, list] of this.byPath()) {
       const tb = this.model.table(path);

@@ -127,3 +127,9 @@ details.hand summary { font-size: 13px; color: var(--sub); cursor: pointer; padd
 dialog label.inline { margin-top: 8px; }
 .tablenote { font-size: 13px; color: var(--sub); white-space: pre-wrap; line-height: 1.6; }
 [hidden] { display: none !important; }
+
+.codeuse { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.withgroup { margin: 2px 0 2px 10px; }
+.withgroup small, .withgroup summary { color: var(--sub); font-size: 12px; }
+.uses .withtx { display: block; width: 100%; text-align: left; min-height: 34px; border: 0; background: transparent; padding: 2px 0; }
+.withtx .wid { font-family: ui-monospace, monospace; font-size: 12px; color: var(--sub); margin-right: 6px; }
