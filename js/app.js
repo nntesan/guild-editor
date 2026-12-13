@@ -302,6 +302,8 @@ function renderDetail() {
     input.value = shown;
     const commit = () => {
       let v = input.value;
+      // 宿題のある欄：直すのは宿題の値（ゲームの値は、読める語だけ自動で）
+      if (ws.model.todo(tb, l.key, h)) { applyTodo(tb, l, h, ws.model.spec(tb, h), v.replace(/\t/g, ' ').replace(/\r?\n/g, ' ')); return; }
       if (h === textCol && tb.kind === 'tx') v = escapeCell(v);
       else v = v.replace(/\t/g, ' ').replace(/\r?\n/g, ' ');
       if (v === (cellsByName(t, ws.model.line(tb.path, l.key) ?? l)[h] ?? '')) return;
@@ -321,26 +323,21 @@ function renderDetail() {
         before !== raw ? el('span', { class: 'badge', text: '直した' }) : null,
         todo ? el('span', { class: 'badge todo', text: '宿題' }) : null),
       spec?.desc ? el('div', { class: 'coldesc', text: spec.desc }) : null);
-    // 宿題：エディタだけの値を欄に出し、ゲームの値は畳んだ枠で直す
-    let into = field;
-    if (todo) {
-      field.classList.add('todo');
-      field.append(todoBox(tb, l, h, spec, todo, raw));
-      into = el('details', { class: 'hand', 'data-keep': 'game:' + h }, el('summary', { text: `ゲームの値を直す（いま：${raw || '空'}）` }));
-      field.append(into);
-    }
+    // 宿題：欄には宿題の値（エディタだけの値）を出し、札も手書きもそれを直す。ゲームの値は読める語だけ（自動）
+    const cur = todo ? todo.value : raw;
+    if (todo) { field.classList.add('todo'); field.append(todoBox(tb, l, h, spec, todo, raw)); input.value = cur; }
     if (spec && spec.pick && h !== textCol) {
-      into.append(pickerControl(tb, h, spec, raw, setValue));
+      field.append(pickerControl(tb, h, spec, cur, setValue));
       // 欄の値は札で見せ、手で書く枠は畳む
       const hand = el('details', { class: 'hand', 'data-keep': 'hand:' + h }, el('summary', { text: '手で書く' }), input);
       if (spec.type === '式' || spec.type === '範囲') hand.open = true;
-      into.append(hand);
-    } else into.append(input);
-    const bad = spec ? checkCell(ws.model, tb, h, spec, raw) : [];
-    for (const m of bad) into.append(el('div', { class: 'cellerr', text: '× ' + m }));
-    // 赤い値は、宿題にして置いておける（欄はゲームの値に戻る）
+      field.append(hand);
+    } else field.append(input);
+    const bad = spec ? checkCell(ws.model, tb, h, spec, cur) : [];
+    for (const m of bad) field.append(el('div', { class: todo ? 'cellerr todoerr' : 'cellerr', text: (todo ? '宿題：' : '× ') + m }));
+    // 赤い値は、宿題にして置いておける（ゲームの値は読める語だけになる。札はそのまま直せる）
     if (bad.length && !todo && before !== raw && h !== t.header[tb.kind === 'data' ? keyColumn(t) : 0])
-      into.append(el('button', { class: 'todo-make', onclick: () => makeTodo(tb, l, h, raw, before), text: '宿題にする（この値はエディタだけに置き、欄はゲームの値に戻す）' }));
+      field.append(el('button', { class: 'todo-make', onclick: () => makeTodo(tb, l, h, raw, readablePart(tb, h, spec, raw, before)), text: '宿題にする（読めない語はエディタだけに置き、ゲームには読める語だけ入れる）' }));
     // 欄の中の参照（決まりのない欄）
     if (!spec && h !== textCol && h !== t.header[0]) {
       const refs = ws.model.refsIn(tb, h, raw);
@@ -516,7 +513,15 @@ function openPicker(title, cands, spec, onPick) {
       const v = (spec.withValue || spec.head) && tail ? (spec.head && /^[:+\-\/x@.]/.test(tail) ? c.value + tail : `${c.value}${spec.valueSep}${tail}`) : c.value;
       dlg.close(); onPick(v);
     } }, el('b', { text: c.value }), c.label ? el('span', { text: c.label }) : null, c.desc ? el('small', { text: c.desc }) : null)));
-    if (!hits.length) list.replaceChildren(el('div', { class: 'hint', text: s ? '合う候補がない' : '候補がない（手で書く）' }));
+    // 候補にない語も足せる（まだ表にない語。赤くなるので宿題にできる）
+    const raw = q.value.trim();
+    if (raw && !cands.some(c => c.value === raw)) list.prepend(el('button', { class: 'cand free', onclick: ev => {
+      ev.preventDefault();
+      const tail = val.value.trim();
+      const v = (spec.withValue || spec.head) && tail ? (spec.head && /^[:+\-\/x@.]/.test(tail) ? raw + tail : `${raw}${spec.valueSep}${tail}`) : raw;
+      dlg.close(); onPick(v);
+    } }, el('b', { text: `「${raw}」を足す` }), el('small', { text: '候補にない語（まだ表にない。赤くなるので、宿題にできる）' })));
+    else if (!hits.length) list.replaceChildren(el('div', { class: 'hint', text: s ? '合う候補がない' : '候補がない（手で書く）' }));
   };
   q.oninput = draw;
   draw();
@@ -858,22 +863,42 @@ async function addTodo(tb, rowKey, h, value, gameValue) {
 
 /** 宿題の枠：書きたい値（直せる）・ゲームの値・宿題の行へ・済ませる・消す。 */
 function todoBox(tb, l, h, spec, todo, raw) {
-  const big = todo.value.length > 30;
-  const inp = big ? el('textarea', { rows: 2 }) : el('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-  inp.value = todo.value;
-  inp.addEventListener('change', () => setTodo(tb, l.key, h, { 値: inp.value.replace(/\t/g, ' ').replace(/\r?\n/g, ' ') }));
-  const still = spec ? checkCell(ws.model, tb, h, spec, todo.value) : [];
   const td = ws.model.todoTable();
   return el('div', { class: 'todobox' },
-    el('div', { class: 'todolab', text: '宿題（エディタだけの値。ゲームはまだ読まない）' }),
-    inp,
+    el('div', { class: 'todolab', text: '宿題あり：この欄はエディタだけの値を出している（下の札・手書きで直すと宿題の値が直る）' }),
     todo.memo ? el('div', { class: 'hint', text: 'メモ：' + todo.memo }) : null,
-    el('div', { class: 'hint', text: `ゲームの値：${raw || '（空）'}` }),
+    el('div', { class: 'hint', text: `ゲームが読む値：${raw || '（空）'}（読める語だけ。全部読めるようになると宿題は自動で済む）` }),
     el('div', { class: 'todoacts' },
       el('button', { onclick: () => go(td.path, todo.line.key), text: '宿題の行を見る' }),
-      still.length ? el('span', { class: 'hint', text: 'まだ済ませられない：' + still[0] })
-        : el('button', { class: 'primary', onclick: () => finishTodo(tb, l, h), text: '済ませる（この値を欄に入れる）' }),
-      el('button', { class: 'warn', onclick: () => dropTodo(tb, l.key, h), text: '宿題を消す' })));
+      el('button', { class: 'warn', onclick: () => dropTodo(tb, l.key, h), text: '宿題を消す（ゲームの値に戻す）' })));
+}
+
+/** ゲームに入れられる部分：区切りのある欄は読める語だけ、一つの値の欄は fallback（元の値）。 */
+function readablePart(tb, h, spec, v, fallback) {
+  if (!spec) return fallback;
+  if (!checkCell(ws.model, tb, h, spec, v).length) return v;
+  if (!spec.sep || spec.type === '式') return fallback;
+  return joinTokens(spec, tokens(spec, v).filter(tk => !checkCell(ws.model, tb, h, spec, tk.text).length).map(tk => tk.text));
+}
+
+/** 宿題のある欄を直した：全部読めるなら欄に入れて宿題は済み。まだなら宿題の値を直し、ゲームの値は読める語だけに。 */
+async function applyTodo(tb, l, h, spec, v) {
+  const todo = ws.model.todo(tb, l.key, h);
+  if (!todo) return;
+  if (spec && !checkCell(ws.model, tb, h, spec, v).length) {
+    await dropTodo(tb, l.key, h);
+    const t2 = ws.model.table(tb.path), nl = ws.model.line(tb.path, l.key);
+    if (nl) await saveEdit(t2, nl, { ...cellsByName(t2.t, nl), [h]: v });
+    toast('宿題が済んだ（全部ゲームが読める）');
+    return;
+  }
+  const cur0 = cellsByName(tb.t, ws.model.line(tb.path, l.key) ?? l)[h] ?? '';
+  const game0 = readablePart(tb, h, spec, v, cur0);
+  await setTodo(tb, l.key, h, { 値: v, ゲームの値: game0 });
+  const t2 = ws.model.table(tb.path), nl = ws.model.line(tb.path, l.key);
+  const cur = nl ? cellsByName(t2.t, nl)[h] ?? '' : '';
+  const game = readablePart(t2, h, spec, v, cur);
+  if (nl && game !== cur) await saveEdit(t2, nl, { ...cellsByName(t2.t, nl), [h]: game });
 }
 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
