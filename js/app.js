@@ -8,7 +8,7 @@ import { checkAll, checkRow } from './check.js';
 import { candidates, tokens, joinTokens, checkCell, keyColumn } from './columns.js';
 import { samples, sampleSource } from './sample.js';
 import { sameValues, editKey } from './edits.js';
-import { effectsOf, sourcesOf } from './acts.js';
+import { effectsOf, sourcesOf, reactionFor, actsOf } from './acts.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, attrs = {}, ...kids) => {
@@ -194,6 +194,10 @@ function renderRows() {
   };
   for (const h of dictHits) { const tb = ws.model.table(h.path); const l = ws.model.line(h.path, h.key); if (l) pushRow(tb, l); }
   const dictSet = new Set(dictHits.map(h => h.path + '\u0000' + h.key));
+  // act_sources：対象（タグ）で見る
+  const fxTag = !ui.query && tables.length === 1 && tables[0].name === 'act_sources' ? ui.fxTag : null;
+  if (!ui.query && tables.length === 1 && tables[0].name === 'act_sources') out.push(fxBar(tables[0]));
+  if (fxTag) { const mx = fxMatrix(fxTag); if (mx) out.push(mx); }
   for (const tb of tables) {
     const stI = col(tb.t, 'state');
     for (const l of rows(tb.t)) {
@@ -202,6 +206,7 @@ function renderRows() {
       if (onlyEdited && !edited.has(tb.path + '\u0000' + editKey(l))) continue;
       if (onlyErr && !(problems.get(tb.path)?.get(l.key)?.some(p => p.level === 'err'))) continue;
       if (!rowMatches(tb, l, ui.query)) continue;
+      if (fxTag && !(cellsByName(tb.t, l)['対象'] ?? '').split('|').map(x => x.trim()).includes(fxTag)) continue;
       pushRow(tb, l);
     }
   }
@@ -256,20 +261,7 @@ function renderDetail() {
     el('button', { class: 'go', onclick: () => go(owner.path, owner.key), text: `${ws.model.table(owner.path).name} › ${owner.key} の「${owner.col}」` })));
 
   // 行列表のつながり：行い → reactions（表B）・exceptions（表C）の結果、reactions → その作用を加える行い
-  if (['act_sources', 'spells', 'items'].includes(tb.name) && t.header.includes('作用') && (values['作用'] ?? '').trim()) {
-    const fx = effectsOf(ws.model, tb, l);
-    const nm = k => ws.model.keyLabels?.get(k) ? `${k} ${ws.model.keyLabels.get(k)}` : k;
-    const line = e => el('button', { class: 'go fx', onclick: () => go(e.tb.path, e.l.key) },
-      el('span', { class: 'badge', text: e.via === 'exceptions' ? '表C' : '表B' }),
-      ` ${nm(e.tag)}${e.act ? ' × ' + nm(e.act) + '（' + e.str + '）' : ''} → ${e.result || '（結果なし）'}`,
-      (() => { const tx = ws.model.rowText(e.tb, e.l, 'text'); return tx ? el('div', { class: 'hint', text: tx }) : null; })());
-    const targeted = (values['対象'] ?? '').trim();
-    const head = el('h3', { text: `この行いで起きること（${fx.length}）` });
-    const hint = el('div', { class: 'hint', text: targeted ? '対象の物に作用が当たったときの結果（reactions・exceptions）' : '作用が当たった相手・場が、そのタグを持っていたときの結果。タグがなければ作用のふつうの効き目だけ' });
-    if (!fx.length) kids.push(el('div', { class: 'box fxbox' }, head, el('div', { class: 'hint', text: 'reactions に合う行がない（作用のふつうの効き目だけ）' })));
-    else if (fx.length <= 6) kids.push(el('div', { class: 'box fxbox' }, head, hint, fx.map(line)));
-    else kids.push(el('details', { class: 'box fxbox', 'data-keep': 'fx' }, el('summary', { text: `この行いで起きること（タグ ${fx.length} 通り）` }), hint, fx.map(line)));
-  }
+  if (['act_sources', 'spells', 'items'].includes(tb.name) && t.header.includes('作用') && (values['作用'] ?? '').trim()) kids.push(fxBox(tb, l, values));
   if (tb.name === 'reactions') {
     const src = sourcesOf(ws.model, l);
     const lab = r => { const n = ws.model.rowText(r.tb, r.l, 'name'); return `${r.tb.name} › ${r.l.key}${n ? ' ' + n : ''}（${r.str}）`; };
@@ -667,6 +659,192 @@ async function saveEdit(tb, l, mine) {
 }
 
 /** 行を複製する：どの列もそのまま写し、すぐ下に置く。文面の列（text・文）の頭に「copy:」を付ける。 */
+/** act_sources の一覧の上：「対象で見る」。 */
+function fxBar(tb) {
+  const as = tb;
+  const pick = () => openPicker('対象で見る：タグを選ぶ', candidates(ws.model, as, '対象', ws.model.spec(as, '対象')), {}, tag => { ui.fxTag = tag; renderRows(); });
+  return el('div', { class: 'fxbar' },
+    el('button', { class: ui.fxTag ? 'sel' : '', onclick: pick, text: ui.fxTag ? `対象：${nmOf(ui.fxTag)}` : '対象で見る' }),
+    ui.fxTag ? el('button', { onclick: () => { ui.fxTag = null; renderRows(); }, text: 'やめる' }) : null);
+}
+
+/** 選んだタグ × すべての作用：結果（reactions）と、それを加える行い。結果のない作用はその場で書ける。 */
+function fxMatrix(tag) {
+  const rt = ws.model.tableByName('reactions'), at = ws.model.tableByName('acts'), as = ws.model.tableByName('act_sources');
+  if (!rt || !at) return null;
+  const all = rows(rt.t).map(l => ({ l, v: cellsByName(rt.t, l) })).filter(x => x.v['タグ'] === tag);
+  const ex = ws.model.tableByName('exceptions');
+  const exRows = ex ? rows(ex.t).map(l => ({ l, v: cellsByName(ex.t, l) })).filter(x => x.v['タグ'] === tag) : [];
+  const actKeys = rows(at.t).map(l => (l.cells[0] ?? '').trim()).filter(Boolean);
+  const done = actKeys.filter(a => all.some(x => x.v['作用'] === a)).length;
+  const lines = actKeys.map(a => {
+    const rs = all.filter(x => x.v['作用'] === a);
+    const srcs = as ? rows(as.t).filter(l => { const v = cellsByName(as.t, l); return actsOf(v['作用']).some(x => x.act === a) && (v['対象'] ?? '').split('|').map(x => x.trim()).includes(tag); }) : [];
+    const right = rs.length
+      ? el('div', {}, rs.map(x => el('button', { class: 'go fx', onclick: () => go(rt.path, x.l.key) }, `${x.v['下限'] ? x.v['下限'] + '以上：' : ''}${x.v['結果'] || '（結果なし）'}`,
+          (() => { const tx = ws.model.rowText(rt, x.l, 'text'); return tx ? el('div', { class: 'hint', text: tx }) : null; })())))
+      : el('details', {}, el('summary', { text: 'まだ（書く）' }), comboEditor(tag, a, '並', null, null));
+    return el('div', { class: 'fxrow' + (rs.length ? '' : ' none') },
+      el('div', {}, el('b', { text: nmOf(a) }),
+        srcs.length ? el('div', { class: 'hint' }, srcs.map(l => el('a', { href: '#', onclick: ev => { ev.preventDefault(); go(as.path, l.key); }, text: (ws.model.rowText(as, l, 'name') || l.key) + ' ' }))) : null),
+      right);
+  });
+  return el('div', { class: 'box fxmatrix' },
+    el('h3', { text: `${nmOf(tag)}：作用 ${actKeys.length} のうち ${done} に結果あり` }),
+    exRows.length ? el('div', { class: 'hint', text: '表C（決まった行い × このタグ）：' + exRows.map(x => `${x.v['コマンド']} → ${x.v['結果'] || '（結果なし）'}`).join('・') }) : null,
+    el('div', { class: 'hint', text: '左＝作用（その下はこのタグを対象に持つ行い）、右＝結果（reactions）。下の一覧は、このタグを対象に持つ行いだけ' }),
+    lines);
+}
+
+// ───────── 行列表：行い × 対象 → 結果（reactions）をこの場で書く ─────────
+
+const nmOf = k => ws.model.keyLabels?.get(k) ? `${k} ${ws.model.keyLabels.get(k)}` : k;
+
+/** 行いの行の「この行いで起きること」：対象 × 作用ごとに結果と一言を書ける。 */
+function fxBox(tb, l, values) {
+  const acts = actsOf(values['作用']);
+  const targets = (values['対象'] ?? '').split('|').map(x => x.trim()).filter(Boolean);
+  const fx = effectsOf(ws.model, tb, l);
+  const items = [];
+  // 表C（決まった行い × タグ）は先に、読むだけ
+  for (const e of fx.filter(e => e.via === 'exceptions'))
+    items.push(el('button', { class: 'go fx', onclick: () => go(e.tb.path, e.l.key) }, el('span', { class: 'badge', text: '表C' }), ` ${nmOf(e.tag)} → ${e.result || '（結果なし）'}`));
+  const exTags = new Set(fx.filter(e => e.via === 'exceptions').map(e => e.tag));
+  // 対象のある行い：対象 × 作用をすべて（まだのものも）。対象のない行い：結果のある組と、足した組
+  const combos = [];
+  if (targets.length) { for (const tag of targets) if (!exTags.has(tag)) for (const a of acts) combos.push({ tag, ...a }); }
+  else for (const e of fx.filter(e => e.via === 'reactions')) combos.push({ tag: e.tag, act: e.act, str: e.str });
+  for (const c of ui.fxExtra?.[tb.path + '\n' + l.key] ?? []) if (!combos.some(x => x.tag === c.tag && x.act === c.act)) combos.push(c);
+  for (const c of combos) items.push(comboEditor(c.tag, c.act, c.str, tb, l));
+  const head = `この行いで起きること（${combos.length + exTags.size}）`;
+  const hint = el('div', { class: 'hint', text: targets.length
+    ? '対象 × 作用ごとの結果（reactions）。ここで書くと reactions の行が直る・できる。結果は行いでなく「タグ × 作用」に付くので、同じ組を使うほかの行いにも効く'
+    : '作用が当たった相手・場が、そのタグを持っていたときの結果。「タグを足して書く」で新しい組も書ける' });
+  const add = el('button', { onclick: () => openPicker('タグを選ぶ（この行いが当たったときの結果を書く）', (() => { const as = ws.model.tableByName('act_sources'); return candidates(ws.model, as, '対象', ws.model.spec(as, '対象')); })(), {}, tag => {
+    const a = acts[0];
+    const k = tb.path + '\n' + l.key;
+    ui.fxExtra = ui.fxExtra ?? {};
+    (ui.fxExtra[k] = ui.fxExtra[k] ?? []).push({ tag, act: a.act, str: a.str });
+    renderDetail();
+  }), text: '＋ タグを足して書く' });
+  const kidsFx = [hint, ...items, targets.length ? null : add];
+  if (combos.length > 8) return el('details', { class: 'box fxbox', 'data-keep': 'fx' }, el('summary', { text: head }), ...kidsFx);
+  return el('div', { class: 'box fxbox' }, el('h3', { text: head }), ...kidsFx);
+}
+
+/** 一つの組（タグ × 作用・強さ）の結果と一言の欄。 */
+function comboEditor(tag, act, str, srcTb, srcL) {
+  const rt = ws.model.tableByName('reactions');
+  const r = reactionFor(ws.model, tag, act, str);
+  const todo = r ? ws.model.todo(rt, r.l.key, '結果') : null;
+  const res = el('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'まだ（書くと reactions に行ができる。例：外す:OilJar;付ける:Oil:2@相手の場）' });
+  const pk = tag + '|' + act;
+  ui.fxPending = ui.fxPending ?? {};
+  const pending = ui.fxPending[pk];
+  res.value = pending ?? (todo ? todo.value : r?.v['結果'] ?? '');
+  const txId = r ? `reactions.${r.l.key}.text` : null;
+  const say = el('input', { autocomplete: 'off', placeholder: '出る一言（PC に見える。なくてよい）' });
+  say.value = txId ? ws.model.txText(txId) ?? '' : '';
+  const spec = ws.model.spec(rt, '結果');
+  const bad = spec && pending != null ? checkCell(ws.model, rt, '結果', spec, pending) : [];
+  res.addEventListener('change', () => {
+    const v = res.value.trim();
+    // 赤い結果は表に入れず、ここに置いておく（宿題にするか、書き直す）
+    if (v && spec && checkCell(ws.model, rt, '結果', spec, v).length) { ui.fxPending[pk] = v; afterEdit(); return; }
+    delete ui.fxPending[pk];
+    // 宿題の組に正しい結果を書いたら、宿題は済み
+    (todo ? dropTodo(rt, r.l.key, '結果') : Promise.resolve()).then(() => setReaction(tag, act, str, { 結果: v }));
+  });
+  say.addEventListener('change', () => setReaction(tag, act, str, { text: say.value.trim() }));
+  const others = r ? sourcesOf(ws.model, r.l).filter(x => !(srcTb && x.tb === srcTb && x.l.key === srcL.key)) : [];
+  return el('div', { class: 'combo' + (r ? '' : ' empty') + (todo ? ' todo' : '') },
+    el('div', { class: 'combohead' },
+      el('span', { class: 'badge', text: '表B' }), ` ${nmOf(tag)} × ${nmOf(act)}（${str}）`,
+      r ? el('button', { class: 'small', onclick: () => go(rt.path, r.l.key), text: r.l.key + ' へ' }) : el('span', { class: 'hint', text: '　まだ' }),
+      todo ? el('span', { class: 'badge todo', text: '宿題' }) : null),
+    res,
+    ...bad.map(m => el('div', { class: 'cellerr', text: '× ' + m })),
+    bad.length ? el('button', { class: 'todo-make', onclick: () => { delete ui.fxPending[pk]; reactionTodo(tag, act, str, pending); }, text: '宿題にする（この結果はエディタだけに置く）' }) : null,
+    todo ? el('div', { class: 'hint', text: `宿題（ゲームの値：${r.v['結果'] || '空'}）。「${r.l.key} へ」で済ませる・消す` }) : null,
+    say,
+    others.length ? el('div', { class: 'hint', text: 'ほかに使う行い：' + others.map(x => (ws.model.rowText(x.tb, x.l, 'name') || x.l.key)).join('・') + '（直すとそちらも変わる）' }) : null);
+}
+
+/** reactions の行を（なければ作って）直す。change：{ 結果 } か { text }（一言＝line.tsv の reactions.<キー>.text）。 */
+async function setReaction(tag, act, str, change) {
+  const rt = ws.model.tableByName('reactions');
+  let r = reactionFor(ws.model, tag, act, str);
+  if (!r) {
+    if (!(change['結果'] || change.text)) return;
+    const used = new Set(rows(rt.t).map(x => x.key));
+    let n = 0; while (used.has(`${tag}_${act}_${n}`)) n++;
+    const key = `${tag}_${act}_${n}`;
+    const mine = Object.fromEntries(rt.t.header.map(h => [h, '']));
+    Object.assign(mine, { キー: key, タグ: tag, 作用: act, 結果: change['結果'] ?? '' });
+    // 同じタグの行の後ろ（なければ表の終わり）
+    const sameTag = rows(rt.t).filter(x => cellsByName(rt.t, x)['タグ'] === tag).at(-1);
+    await ws.edit({ path: rt.path, key, base: null, mine, after: (sameTag ?? rows(rt.t).at(-1))?.key ?? null });
+    r = reactionFor(ws.model, tag, act, str);
+    if (!r) { afterEdit(); return; }
+  } else if ('結果' in change && change['結果'] !== (r.v['結果'] ?? '')) {
+    const base = cellsByName(rt.t, r.l);
+    await ws.edit({ path: rt.path, key: editKey(r.l), base, mine: { ...base, 結果: change['結果'] } });
+    r = reactionFor(ws.model, tag, act, str);
+  }
+  if ('text' in change) await setTxText(`reactions.${r.l.key}.text`, change.text, '戦いで作用がタグに反応したときの一言（PC に見える）。');
+  afterEdit();
+}
+
+/** 文の表（line.tsv など、textcols が指す所）の一行を直す・作る。 */
+async function setTxText(id, text, memo) {
+  const hit = ws.model.tx.get(id)?.[0];
+  if (hit) {
+    const tb = ws.model.table(hit.path), l = ws.model.line(hit.path, hit.key);
+    const base = cellsByName(tb.t, l);
+    if ((base.text ?? '') === escapeCell(text)) return;
+    await ws.edit({ path: tb.path, key: editKey(l), base, mine: { ...base, text: escapeCell(text) } });
+    return;
+  }
+  if (!text) return;
+  const prefix = id.split('.')[0] + '.';
+  const tb = ws.model.list().find(x => x.kind === 'tx' && rows(x.t).some(r => (r.cells[0] ?? '').startsWith(prefix)));
+  if (!tb) return;
+  const last = rows(tb.t).filter(r => (r.cells[0] ?? '').startsWith(prefix)).at(-1);
+  const mine = Object.fromEntries(tb.t.header.map(h => [h, '']));
+  Object.assign(mine, { id, text: escapeCell(text), state: '仮', memo });
+  await ws.edit({ path: tb.path, key: id, base: null, mine, after: last?.key ?? null });
+}
+
+/** 結果が赤いとき：reactions の行は（なければ空の結果で）作り、書いた結果は宿題に。 */
+async function reactionTodo(tag, act, str, value) {
+  const rt = ws.model.tableByName('reactions');
+  let r = reactionFor(ws.model, tag, act, str);
+  if (!r) {   // 空の結果では作られないので、ここで作る
+    const used = new Set(rows(rt.t).map(x => x.key));
+    let n = 0; while (used.has(`${tag}_${act}_${n}`)) n++;
+    const key = `${tag}_${act}_${n}`;
+    const mine = Object.fromEntries(rt.t.header.map(h => [h, '']));
+    Object.assign(mine, { キー: key, タグ: tag, 作用: act });
+    await ws.edit({ path: rt.path, key, base: null, mine, after: rows(rt.t).at(-1)?.key ?? null });
+    r = reactionFor(ws.model, tag, act, str);
+  }
+  const t2 = ws.model.tableByName('reactions');
+  await addTodo(t2, r.l.key, '結果', value, r.v['結果'] ?? '');
+  afterEdit();
+  toast('宿題にした');
+}
+
+/** 宿題の表に一行足す（欄は変えない）。 */
+async function addTodo(tb, rowKey, h, value, gameValue) {
+  const td = ws.model.todoTable();
+  if (!td) { alert('宿題の表（data/editor/todo.tsv）がまだない。「取ってくる」をしてから'); return false; }
+  const key = todoId(tb.name, rowKey, h);
+  const mine = Object.fromEntries(td.t.header.map(c => [c, '']));
+  Object.assign(mine, { キー: key, 表: tb.name, 行: rowKey, 欄: h, 値: value, ゲームの値: gameValue, 日付: today() });
+  await ws.edit({ path: td.path, key, base: null, mine, after: rows(td.t).at(-1)?.key ?? null });
+  return true;
+}
+
 /** 宿題の枠：書きたい値（直せる）・ゲームの値・宿題の行へ・済ませる・消す。 */
 function todoBox(tb, l, h, spec, todo, raw) {
   const big = todo.value.length > 30;
@@ -878,6 +1056,6 @@ function toast(msg) {
 }
 
 // 開発用：試験から中を見られるように
-window.__guild = { ws, ui, go };
+window.__guild = { ws, ui, go, renderRows };
 
 start();

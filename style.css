@@ -162,3 +162,14 @@ dialog label.inline { margin-top: 8px; }
 button.todo-make { margin-top: 6px; border-color: #e0b050; color: #e0b050; }
 .fxbox .go { display: block; width: 100%; text-align: left; margin: 4px 0; }
 .fxbox .go .hint { margin-top: 2px; }
+.combo { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin: 6px 0; }
+.combo.empty { opacity: .8; border-style: dashed; }
+.combo.todo { border-color: #e0b050; }
+.combo input { width: 100%; margin-top: 4px; }
+.combohead { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.combohead button.small { font-size: 12px; padding: 2px 8px; }
+.fxmatrix { margin: 6px; }
+.fxmatrix .fxrow { display: grid; grid-template-columns: 8em 1fr; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.fxmatrix .fxrow.none { opacity: .55; }
+.fxbar { display: flex; gap: 6px; margin: 6px; }
+.fxbar button.sel { border-color: var(--accent, #a070e0); }
