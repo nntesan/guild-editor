@@ -1,5 +1,5 @@
 // 画面のファイルをしまい、電波がなくても開けるようにする。版を上げたら VERSION を変える。
-const VERSION = 'guild-editor-11';
+const VERSION = 'guild-editor-12';
 const FILES = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'icon.svg',
   'js/app.js', 'js/tsv.js', 'js/edits.js', 'js/model.js', 'js/check.js', 'js/sample.js', 'js/github.js', 'js/store.js', 'js/workspace.js', 'js/columns.js'];
 

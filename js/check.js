@@ -65,6 +65,15 @@ export function checkRow(model, tb, line) {
 /** 表ごとの誤り：きっかけの表の id の重なり（データの表は同じキーの行を何行も持つものがあるので見ない）。 */
 export function checkTable(model, tb) {
   const out = [];
+  // データの表：もとからキーがかぶらない表（goals・skills など）で、直した行のキーがかぶったら知らせる。
+  // ゲームは一つのキーに一行しか読まない（後の行で上書きされるか、読めずに止まる）
+  if (tb.kind === 'data') {
+    const rs = rows(tb.t);
+    const dupKey = l => /#\d+$/.test(l.key);
+    const allowsDup = rs.some(l => dupKey(l) && !l.ek);
+    if (!allowsDup) for (const l of rs) if (dupKey(l) && l.ek) out.push({ key: l.key, level: 'err', msg: `キー「${l.key.replace(/#\d+$/, '')}」がほかの行とかぶっている（この表は一つのキーに一行だけ。複製したらキーを変える）` });
+    return out;
+  }
   if (tb.kind !== 'triggers') return out;
   const seen = new Set();
   for (const l of rows(tb.t)) {
