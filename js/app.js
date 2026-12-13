@@ -374,7 +374,22 @@ function pickerControl(tb, h, spec, raw, setValue) {
     else setValue(word);
   };
   const have = new Set(toks.map(x => x.word));
-  box.append(el('button', { class: 'chip add', onclick: () => openPicker(`${h}：${kindLabel(spec)}`, multi ? cands.filter(c => !have.has(tokens(spec, c.value)[0]?.word ?? c.value)) : cands, spec, add), text: multi || spec.type === '式' ? '＋ 足す' : '選ぶ' }));
+  // この列でほかの行がもう使っている語（「Bow の行で使っている」）。二つ名のように、まだ行のない語を探すときに
+  const usedIn = new Map();
+  if (spec.type !== '式' && spec.type !== '旗') {
+    const ci = col(tb.t, h);
+    for (const r of rows(tb.t)) {
+      if (r.key === ui.key) continue;
+      for (const x of tokens(spec, r.cells[ci] ?? '')) for (const w of new Set([x.word, x.text])) { if (!usedIn.has(w)) usedIn.set(w, []); usedIn.get(w).push(r.key); }
+    }
+  }
+  const mark = c => {
+    const u = usedIn.get(c.value);
+    if (!u) return c;
+    const where = u.length > 3 ? `${u.slice(0, 3).join('・')} ほか${u.length - 3}行` : u.join('・');
+    return { ...c, desc: `もう使っている：${where}の行` + (c.desc ? '　' + c.desc : ''), used: true };
+  };
+  box.append(el('button', { class: 'chip add', onclick: () => openPicker(`${h}：${kindLabel(spec)}`, (multi ? cands.filter(c => !have.has(tokens(spec, c.value)[0]?.word ?? c.value)) : cands).map(mark), spec, add), text: multi || spec.type === '式' ? '＋ 足す' : '選ぶ' }));
   if (!multi && toks.length && spec.type !== '旗') box.append(el('button', { class: 'chip', onclick: () => setValue(''), text: '空にする' }));
   return box;
 }
@@ -403,7 +418,7 @@ function openPicker(title, cands, spec, onPick) {
   const draw = () => {
     const s = q.value.trim().toLowerCase();
     const hits = cands.filter(c => !s || c.value.toLowerCase().includes(s) || c.label.toLowerCase().includes(s) || c.desc.toLowerCase().includes(s)).slice(0, 300);
-    list.replaceChildren(...hits.map(c => el('button', { class: 'cand', onclick: ev => {
+    list.replaceChildren(...hits.map(c => el('button', { class: 'cand' + (c.used ? ' used' : ''), onclick: ev => {
       ev.preventDefault();
       const tail = val.value.trim();
       const v = (spec.withValue || spec.head) && tail ? (spec.head && /^[:+\-\/x@.]/.test(tail) ? c.value + tail : `${c.value}${spec.valueSep}${tail}`) : c.value;
