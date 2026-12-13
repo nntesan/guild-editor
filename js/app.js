@@ -329,9 +329,10 @@ function pickerControl(tb, h, spec, raw, setValue) {
   const box = el('div', { class: 'chips picks' });
   const multi = !!spec.sep && spec.type !== '式';
   for (const tk of toks) {
-    const bad = spec.strict && known.size && !known.has(tk.word);
+    const bad = spec.strict && known.size && checkCell(ws.model, tb, h, spec, tk.text).length > 0;
+    const lab = label.get(tk.text) || label.get(tk.word);
     const chip = el('span', { class: 'chip tok' + (bad ? ' bad' : '') },
-      el('button', { class: 'go', title: '飛ぶ', onclick: () => jumpTo(spec, tk.word), text: tk.text + (label.get(tk.word) ? ' ' + label.get(tk.word) : '') }),
+      el('button', { class: 'go', title: '飛ぶ', onclick: () => jumpTo(spec, tk.word), text: tk.text + (lab && lab !== tk.text ? ' ' + lab : '') }),
       multi ? el('button', { class: 'x', title: '外す', onclick: () => setValue(joinTokens(spec, toks.filter(x => x !== tk).map(x => x.text))), text: '×' }) : null);
     box.append(chip);
   }
@@ -341,7 +342,7 @@ function pickerControl(tb, h, spec, raw, setValue) {
     else setValue(word);
   };
   const have = new Set(toks.map(x => x.word));
-  box.append(el('button', { class: 'chip add', onclick: () => openPicker(`${h}：${kindLabel(spec)}`, multi ? cands.filter(c => !have.has(c.value)) : cands, spec, add), text: multi || spec.type === '式' ? '＋ 足す' : '選ぶ' }));
+  box.append(el('button', { class: 'chip add', onclick: () => openPicker(`${h}：${kindLabel(spec)}`, multi ? cands.filter(c => !have.has(tokens(spec, c.value)[0]?.word ?? c.value)) : cands, spec, add), text: multi || spec.type === '式' ? '＋ 足す' : '選ぶ' }));
   if (!multi && toks.length && spec.type !== '旗') box.append(el('button', { class: 'chip', onclick: () => setValue(''), text: '空にする' }));
   return box;
 }
@@ -363,7 +364,7 @@ function openPicker(title, cands, spec, onPick) {
   $('pick-title').textContent = title;
   const q = $('pick-q');
   const val = $('pick-val');
-  $('pick-val-row').hidden = !spec.withValue;
+  $('pick-val-row').hidden = !(spec.withValue || spec.head);
   val.value = '';
   q.value = '';
   const list = $('pick-list');
@@ -372,7 +373,8 @@ function openPicker(title, cands, spec, onPick) {
     const hits = cands.filter(c => !s || c.value.toLowerCase().includes(s) || c.label.toLowerCase().includes(s) || c.desc.toLowerCase().includes(s)).slice(0, 300);
     list.replaceChildren(...hits.map(c => el('button', { class: 'cand', onclick: ev => {
       ev.preventDefault();
-      const v = spec.withValue && val.value.trim() ? `${c.value}${spec.valueSep}${val.value.trim()}` : c.value;
+      const tail = val.value.trim();
+      const v = (spec.withValue || spec.head) && tail ? (spec.head && /^[:+\-\/x@.]/.test(tail) ? c.value + tail : `${c.value}${spec.valueSep}${tail}`) : c.value;
       dlg.close(); onPick(v);
     } }, el('b', { text: c.value }), c.label ? el('span', { text: c.label }) : null, c.desc ? el('small', { text: c.desc }) : null)));
     if (!hits.length) list.replaceChildren(el('div', { class: 'hint', text: s ? '合う候補がない' : '候補がない（手で書く）' }));

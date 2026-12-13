@@ -148,3 +148,23 @@ test('二つ名のスキル：まだ行にないスキルも全部候補、コ�
   assert.deepEqual(checkCell(m, tb, 'スキル', spec, 'Infamy'), []);
   assert.ok(checkCell(m, tb, 'スキル', spec, 'Swim')[0].includes('Swim'));
 });
+
+test('特殊な欄：役割の印・天気の頭・依頼主の住人:生業・日数の幅・結果の頭', async () => {
+  const { checkCell, candidates } = await import('../js/columns.js');
+  const m = new Model(files);
+  const ck = (t, c, v) => { const tb = m.tableByName(t); return checkCell(m, tb, c, m.spec(tb, c), v); };
+  assert.deepEqual(ck('skills', '役割', 'Melee◎/Block○'), []);
+  assert.ok(ck('skills', '役割', 'Melee')[0].includes('印'));
+  assert.ok(ck('skills', '役割', 'Melle◎').length);
+  assert.deepEqual(ck('legs', '天気', '雨:足0.7/嵐:通れない'), []);
+  assert.ok(ck('legs', '天気', '霰:足0.7').length);
+  assert.deepEqual(ck('requests', '依頼主', '住人:商人|役所'), []);
+  assert.ok(ck('requests', '依頼主', '住人:魔王').length);
+  assert.deepEqual(ck('requests', '日数', '3-5'), []);
+  assert.deepEqual(ck('requests', '日数', '往復'), []);
+  assert.ok(ck('requests', '日数', 'そのうち').length);
+  assert.deepEqual(ck('reactions', '結果', '傷+1;付ける:Wet:1;怯む'), []);
+  assert.ok(ck('wishes', '結果', '燃やす:3').length);
+  const tb = m.tableByName('requests');
+  assert.ok(candidates(m, tb, '依頼主', m.spec(tb, '依頼主')).some(c => c.value === '住人:Farmer'));
+});

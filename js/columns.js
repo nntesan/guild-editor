@@ -20,15 +20,25 @@ export function parseColumns(text) {
 
 /** 「表:skills+値」→ { type: '表', table: 'skills', column: null, withValue: true, ... }。 */
 export function parseKind(kind, sep, desc) {
-  let k = kind;
+  // 「…&住人:=表:jobs.名前」：前に語を付けた候補を足す
+  const [k0, ...moreParts] = kind.split('&');
+  // 後ろの「+値」「+値*」「+頭」「+幅」「+印:◎|○|△」
+  const [k1, ...opts] = k0.split('+');
+  let k = k1;
   let valueSep = ':';
-  if (k.endsWith('+値*')) { valueSep = '*'; k = k.slice(0, -1); }
-  const withValue = k.endsWith('+値');
-  if (withValue) k = k.slice(0, -2);
+  let withValue = false, head = false, range = false, marks = null;
+  for (const o of opts) {
+    if (o === '値') withValue = true;
+    else if (o === '値*') { withValue = true; valueSep = '*'; }
+    else if (o === '頭') head = true;
+    else if (o === '幅') range = true;
+    else if (o.startsWith('印:')) marks = o.slice(2).split('|').filter(Boolean);
+  }
   const i = k.indexOf(':');
   const type = i < 0 ? k : k.slice(0, i);
   const arg = i < 0 ? '' : k.slice(i + 1);
-  const spec = { type, sep, desc, withValue, valueSep, raw: kind };
+  const spec = { type, sep, desc, withValue, valueSep, head, range, marks, raw: kind };
+  spec.more = moreParts.map(m => { const j = m.indexOf('='); return { prefix: m.slice(0, j), spec: parseKind(m.slice(j + 1), '', '') }; });
   // 「表:skills|Infamy|*」：表のキーに加えて、コードが知っている語（Infamy など）も入れられる
   // 「表:names@種類=Special」：その列がその値の行だけ
   if (type === '表') {
@@ -57,6 +67,10 @@ export function tokens(spec, cell) {
     if (!text) continue;
     let word = text, value = null;
     if (spec.withValue) { const m = text.match(/[:*]/); if (m) { word = text.slice(0, m.index); value = text.slice(m.index + 1); } }
+    // 頭：先頭の語だけを見る（「雨:足0.7」→雨、「傷:2@相手の側」→傷、「住人.喪中」→住人）。後ろは手で書く
+    else if (spec.head) { const m = text.match(/[:.+\-\/x@]/); if (m && m.index > 0) { word = text.slice(0, m.index); value = text.slice(m.index); } }
+    // 印：後ろの ◎○△ を外した語
+    else if (spec.marks) { const mk = spec.marks.find(x => text.endsWith(x)); if (mk) { word = text.slice(0, -mk.length); value = mk; } }
     out.push({ text, start, end: start + text.length, word, value });
   }
   return out;
@@ -76,6 +90,13 @@ export function keyColumn(t) {
 /** 候補の一覧：[{ value, label, desc }]。 */
 export function candidates(model, tb, column, spec) {
   if (!spec) return [];
+  let base = baseCandidates(model, tb, column, spec);
+  if (spec.marks) base = base.flatMap(c => spec.marks.map(mk => ({ value: c.value + mk, label: c.label ? c.label + mk : '', desc: c.desc })));
+  for (const m of spec.more ?? []) base = base.concat(baseCandidates(model, tb, column, m.spec).map(c => ({ value: m.prefix + c.value, label: c.label, desc: c.desc })));
+  return base;
+}
+
+function baseCandidates(model, tb, column, spec) {
   if (spec.type === '一覧') return spec.list.map(v => ({ value: v, label: '', desc: '' }));
   if (spec.type === '旗') return [{ value: '1', label: 'はい', desc: '' }];
   if (spec.type === '表') {
@@ -139,8 +160,11 @@ export function checkCell(model, tb, column, spec, cell) {
   const known = new Set(candidates(model, tb, column, spec).map(c => c.value));
   if (!known.size) return out;
   for (const tk of tokens(spec, cell)) {
-    if (!known.has(tk.word)) out.push(`「${tk.word}」は ${where(spec)} にない`);
-    if (spec.withValue && tk.value !== null && tk.value !== '' && !/^[-+]?\d+(\.\d+)?$/.test(tk.value.replace(/^[+-]/, '')) && !/^[弱並強]$/.test(tk.value) && !/^[-+]?\d+:[-+]?\d+$/.test(tk.value) && !tk.value.includes('@'))
+    if (known.has(tk.text) || known.has(tk.word)) { /* 候補にある */ }
+    else if (spec.range && /^\d+(-\d+)?$/.test(tk.text)) { /* 3-5 のような幅 */ }
+    else if (spec.marks && !spec.marks.some(mk => tk.text.endsWith(mk)) && known.has(tk.text + spec.marks[0])) out.push(`「${tk.text}」に ${spec.marks.join('')} の印がない`);
+    else out.push(`「${tk.word}」は ${where(spec)} にない`);
+    if (spec.withValue && !spec.head && tk.value !== null && tk.value !== '' && !/^[-+]?\d+(\.\d+)?$/.test(tk.value.replace(/^[+-]/, '')) && !/^[弱並強]$/.test(tk.value) && !/^[-+]?\d+:[-+]?\d+$/.test(tk.value) && !tk.value.includes('@'))
       out.push(`「${tk.text}」の :の後ろが数でない`);
   }
   return out;
