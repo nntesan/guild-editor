@@ -10,6 +10,7 @@ import { samples, sampleSource } from './sample.js';
 import { sameValues, editKey } from './edits.js';
 import { effectsOf, sourcesOf, reactionFor, actsOf } from './acts.js';
 import { viewFields, valueCounts, applyView } from './listview.js';
+import { LocalFs } from './localfs.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, attrs = {}, ...kids) => {
@@ -37,12 +38,29 @@ async function start() {
   settings = { ...settings, ...((await store.get('settings')) ?? {}) };
   await ws.load();
   ui.views = (await store.get('views')) ?? {};
+  oneTab();
+  // 手元モード：前に選んだフォルダを、許しがまだ生きていれば開く（切れていれば「手元を開く」を出す）
+  if (settings.local) {
+    const dir = await store.get('localdir').catch(() => null);
+    const lf = dir ? new LocalFs(dir) : null;
+    if (lf && await lf.permitted(false).catch(() => false)) await openLocal(lf, true).catch(e => toast(e.message || String(e)));
+    else { ui.needLocal = true; if (ws.local) { ws.leaveLocal(); } }
+  }
   refreshProblems();
   bind();
   readHash();
   render();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   window.addEventListener('online', renderStatus);
+  window.addEventListener('unhandledrejection', e => toast(e.reason?.message || String(e.reason)));
+  // 手元モード：タブに戻ったとき、外でファイルが変わっていれば読み直す（pull.bat・VS Code など）
+  const reread = debounce(async () => {
+    if (ui.inactive || !ws.fs || !ws.local || document.hidden) return;
+    const r = await ws.readLocal().catch(e => { toast(e.message || String(e)); return null; });
+    if (r?.changed) { refreshProblems(); render(); toast(`手元のファイルが変わっていたので読み直した（${r.changed}）`); }
+  }, 300);
+  document.addEventListener('visibilitychange', reread);
+  window.addEventListener('focus', reread);
   window.addEventListener('offline', renderStatus);
 }
 
@@ -55,6 +73,9 @@ function refreshProblems() { problems = ws.model ? checkAll(ws.model) : new Map(
 
 function bind() {
   $('btn-pull').onclick = pull;
+  $('btn-local').onclick = resumeLocal;
+  $('s-local-pick').onclick = e => { e.preventDefault(); pickLocal(); };
+  $('s-local-off').onclick = e => { e.preventDefault(); leaveLocal(); };
   $('btn-send').onclick = openSend;
   $('btn-settings').onclick = openSettings;
   $('btn-conflicts').onclick = openConflicts;
@@ -119,12 +140,21 @@ function renderStatus() {
   $('btn-conflicts').hidden = c === 0;
   $('btn-conflicts').textContent = `食い違い ${c}`;
   const s = ws.snapshot;
-  const when = s?.at ? new Date(s.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
-  $('status').textContent = `${navigator.onLine ? '' : '電波なし・'}取ってきた：${when}${s ? '（' + s.head.slice(0, 7) + '）' : ''}`;
+  const fmt = t => new Date(t).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const when = s?.at ? fmt(s.at) : '—';
+  $('btn-local').hidden = !ui.needLocal;
+  $('btn-pull').textContent = ws.local ? '読み直す' : '取ってくる';
+  if (ws.local) {
+    const saved = ws.savedAt ? new Date(ws.savedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '';
+    $('status').textContent = `手元：${ws.fs?.name ?? ''}${saved ? '・保存 ' + saved : ''}${n ? '・未送信 ' + n : ''}`;
+  } else {
+    $('status').textContent = `${navigator.onLine ? '' : '電波なし・'}取ってきた：${when}${s?.head ? '（' + s.head.slice(0, 7) + '）' : ''}`;
+  }
 }
 
 function renderWelcome() {
   const w = $('welcome');
+  if (ui.needLocal) { w.replaceChildren(el('h2', { text: '手元モード' }), el('p', { text: '右上の「手元を開く」を押して、手元のフォルダを読む許しを出す（ブラウザを開き直したときは毎回。Chrome で「毎回許可」を選べば要らなくなる）。' })); return; }
   w.replaceChildren(
     el('h2', { text: 'はじめに' }),
     el('ol', {},
@@ -1078,10 +1108,7 @@ async function removeRow(tb, l) {
 }
 
 async function revert(edit) {
-  const i = ws.edits.indexOf(edit);
-  if (i >= 0) ws.edits.splice(i, 1);
-  ws.rebuild();
-  await ws.save();
+  await ws.revert(edit);
   afterEdit();
 }
 
@@ -1093,6 +1120,15 @@ function afterEdit() {
 // ───────── 取ってくる・送る ─────────
 
 async function pull() {
+  if (settings.local) {
+    if (!ws.fs) { await resumeLocal(); return; }
+    try {
+      const r = await ws.readLocal();
+      refreshProblems(); render();
+      toast(r.changed ? `手元から ${r.changed} 個の表を読み直した` : '手元のファイルは変わっていない');
+    } catch (e) { toast(e.message || String(e)); }
+    return;
+  }
   if (!settings.token) { openSettings(); return; }
   const b = $('btn-pull');
   b.disabled = true;
@@ -1116,7 +1152,7 @@ function openSend() {
   for (const e of ws.edits) { if (!byPath.has(e.path)) byPath.set(e.path, []); byPath.get(e.path).push(e); }
   list.replaceChildren(...[...byPath].map(([p, es]) => el('div', {}, `${ws.model.table(p)?.name ?? p}：`, es.map(e => (e.base === null ? '＋' : e.mine === null ? '－' : '') + e.key).join('、'))));
   const names = [...byPath.keys()].map(p => ws.model.table(p)?.name ?? p);
-  $('send-msg').value = `表を直す（タブレット）：${names.join('・')} ${ws.edits.length} 行`;
+  $('send-msg').value = `表を直す（${ws.local ? '手元' : 'タブレット'}）：${names.join('・')} ${ws.edits.length} 行`;
   $('send-result').replaceChildren();
   $('send-go').disabled = false;
   $('dlg-send').showModal();
@@ -1130,10 +1166,10 @@ async function doSend() {
   go_.disabled = true;
   res.replaceChildren(el('div', { text: '送っている…' }));
   try {
-    const r = await ws.send(gh(), $('send-msg').value || '表を直す（タブレット）');
+    const r = ws.local ? await ws.sendLocal(gh(), $('send-msg').value || '表を直す（手元）') : await ws.send(gh(), $('send-msg').value || '表を直す（タブレット）');
     refreshProblems();
     render();
-    if (r.ok) res.replaceChildren(el('div', { class: 'ok', text: r.nothing ? '送るものがなかった' : `送った（${r.sha.slice(0, 7)}）。家の PC では pull.bat で入る。` }));
+    if (r.ok) res.replaceChildren(el('div', { class: 'ok', text: r.nothing ? '送るものがなかった' : ws.local ? `送った（${r.sha.slice(0, 7)}）。手元のファイルも main と同じ中身にしたので、pull.bat はそのまま通る。` : `送った（${r.sha.slice(0, 7)}）。家の PC では pull.bat で入る。` }));
     else if (r.conflicts) { $('dlg-send').close(); openConflicts(); }
     else if (r.errors) res.replaceChildren(el('div', { class: 'err', text: '誤りのある行があるので送らなかった：' }), ...r.errors.map(e => el('div', { class: 'err' }, el('a', { href: '#' + new URLSearchParams({ t: e.edit.path, k: e.edit.key }), text: e.edit.key }), '：' + e.msg)));
   } catch (e) {
@@ -1163,16 +1199,81 @@ function openConflicts() {
 
 // ───────── 設定 ─────────
 
+// ───────── 手元モード ─────────
+
+async function pickLocal() {
+  if (!LocalFs.supported()) { toast('このブラウザでは手元モードが使えない（PC の Chrome か Edge で開く）'); return; }
+  let dir;
+  try { dir = await window.showDirectoryPicker({ id: 'guild', mode: 'readwrite' }); } catch { return; }
+  const lf = new LocalFs(dir);
+  if (!(await lf.looksRight())) { toast('GuildSim/data がないフォルダだった。D:\\claude\\guild を選ぶ'); return; }
+  await store.set('localdir', dir);
+  settings.local = true;
+  await store.set('settings', settings);
+  $('dlg-settings').close();
+  await openLocal(lf);
+}
+
+async function resumeLocal() {
+  const dir = await store.get('localdir').catch(() => null);
+  if (!dir) { await pickLocal(); return; }
+  const lf = new LocalFs(dir);
+  if (await lf.permitted(true)) await openLocal(lf);
+  else toast('手元のフォルダを読む許しがもらえなかった');
+}
+
+async function openLocal(lf, quiet = false) {
+  if (ui.inactive) return;
+  ui.needLocal = false;
+  const r = await ws.readLocal(lf);
+  refreshProblems();
+  if (!ui.path || !ws.model.table(ui.path)) ui.path = ws.model.list()[0]?.path ?? null;
+  readHash();
+  render();
+  if (!quiet) toast(`手元（${lf.name}）を開いた。直すとすぐ保存するので、Unity で F5`);
+  return r;
+}
+
+async function leaveLocal() {
+  settings.local = false;
+  await store.set('settings', settings);
+  ws.leaveLocal();
+  ui.needLocal = false;
+  $('dlg-settings').close();
+  render();
+  toast('GitHub モードに戻した。「取ってくる」で main を読む');
+}
+
+/** 開いているタブは一つだけ：新しく開いたタブ（Unity から開いた時など）が前のタブに代わる。 */
+function oneTab() {
+  if (typeof BroadcastChannel === 'undefined') return;
+  const ch = new BroadcastChannel('guild-editor');
+  const me = Math.random().toString(36).slice(2);
+  ch.onmessage = e => {
+    if (e.data?.type !== 'hello' || e.data.me === me || ui.inactive) return;
+    ui.inactive = true;
+    ws.fs = null;
+    document.body.append(el('div', { class: 'inactive' }, el('div', {},
+      el('h2', { text: '別のタブで開いています' }),
+      el('p', { text: '新しく開いたタブで直してください。このタブは閉じてかまいません（同じファイルに二つのタブで書かないように、ここでは直せなくしました）。' }),
+      el('button', { onclick: () => location.reload(), text: 'このタブで直す' }))));
+  };
+  ch.postMessage({ type: 'hello', me });
+}
+
 function openSettings() {
   $('s-token').value = settings.token;
   $('s-repo').value = settings.repo;
   $('s-branch').value = settings.branch;
   $('s-confirm').checked = !!settings.confirm;
+  $('s-local-state').textContent = !LocalFs.supported() ? 'このブラウザでは使えない（PC の Chrome・Edge で）' : ws.local ? `いまは手元モード（${ws.fs?.name ?? ''}）` : settings.local ? '手元モード（まだ開いていない）' : 'いまは GitHub モード';
+  $('s-local-off').hidden = !settings.local;
+  $('s-local-pick').hidden = !LocalFs.supported();
   $('dlg-settings').showModal();
 }
 
 async function saveSettings() {
-  settings = { token: $('s-token').value.trim(), repo: $('s-repo').value.trim() || 'nntesan/guild', branch: $('s-branch').value.trim() || 'main', confirm: $('s-confirm').checked };
+  settings = { ...settings, token: $('s-token').value.trim(), repo: $('s-repo').value.trim() || 'nntesan/guild', branch: $('s-branch').value.trim() || 'main', confirm: $('s-confirm').checked };
   await store.set('settings', settings);
 }
 

@@ -192,3 +192,9 @@ button.todo-make { margin-top: 6px; border-color: #e0b050; color: #e0b050; }
 .crumbs .stepper { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; }
 .crumbs .stepper .pos { font-size: 13px; opacity: .7; }
 .crumbs .stepper button[disabled] { opacity: .35; }
+
+/* 手元モード */
+.localbox { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 10px 0; display: flex; flex-direction: column; gap: 6px; }
+.localbox[hidden], .localbox button[hidden] { display: none; }
+.inactive { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 20; display: flex; align-items: center; justify-content: center; }
+.inactive > div { background: var(--panel); color: var(--ink); padding: 20px 24px; border-radius: 12px; max-width: 420px; }

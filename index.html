@@ -17,6 +17,7 @@
   <span class="grow"></span>
   <button id="btn-todo" class="todo" hidden></button>
   <button id="btn-conflicts" class="warn" hidden></button>
+  <button id="btn-local" class="warn" hidden title="手元のフォルダを読む許しを、もう一度もらう">手元を開く</button>
   <button id="btn-pull">取ってくる</button>
   <button id="btn-send" class="primary">送る</button>
   <button id="btn-settings" class="icon" title="設定">⚙</button>
@@ -50,6 +51,13 @@
     <label>リポジトリ<input id="s-repo" placeholder="nntesan/guild"></label>
     <label>枝<input id="s-branch" placeholder="main"></label>
     <label class="check"><input id="s-confirm" type="checkbox">文を直した行を 確 にする</label>
+    <fieldset class="localbox">
+      <legend>手元モード（PC の Chrome・Edge）</legend>
+      <p class="hint">D:\claude\guild を選ぶと、手元の表を直接読み書きする。直すとすぐ保存するので、そのまま Unity で F5。GitHub へは「送る」で main にコミットする（送ると手元も main と同じ中身になり、pull.bat がそのまま通る）。</p>
+      <p id="s-local-state" class="hint"></p>
+      <button id="s-local-pick" type="button">手元のフォルダを選ぶ</button>
+      <button id="s-local-off" type="button">GitHub モードに戻す</button>
+    </fieldset>
     <menu><button value="cancel">やめる</button><button id="s-save" value="ok" class="primary">しまう</button></menu>
   </form>
 </dialog>
