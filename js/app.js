@@ -6,7 +6,7 @@ import { rows, col, cellsByName, unescapeCell, escapeCell } from './tsv.js';
 import { HOLE_RX, argKinds, todoId } from './model.js';
 import { checkAll, checkRow } from './check.js';
 import { candidates, tokens, joinTokens, checkCell, keyColumn } from './columns.js';
-import { samples, sampleSource } from './sample.js';
+import { samples, sampleSource, sourceOf, sourceRows } from './sample.js';
 import { sameValues, editKey } from './edits.js';
 import { effectsOf, sourcesOf, reactionFor, actsOf } from './acts.js';
 import { viewFields, valueCounts, applyView } from './listview.js';
@@ -718,6 +718,22 @@ function renderReading(tb, l, text) {
   if (tb.kind === 'tx' && Object.keys(kinds).length) kids.push(el('div', { class: 'chips' }, Object.entries(kinds).map(([n, k]) => el('span', { class: 'badge', text: `{${n}} ${kindWord(k)}` }))));
   // 中身が別の文（memo の「v＝(… ? 〔id〕 : 〔id〕)」）の差し込みは、その文へ飛べる
   const alts = tb.kind === 'tx' ? holeAlts(memo, Object.keys(kinds)) : new Map();
+  // 中身が表の行から来る差し込み（samples.tsv の出どころ 表:T.列）：その行の一覧。押すと飛ぶ
+  if (tb.kind === 'tx') {
+    if (ws.model.__srcOf === undefined) ws.model.__srcOf = sourceOf(ws.model);
+    const rid = (l.cells[0] ?? '').trim();
+    for (const n of Object.keys(kinds)) {
+      if (alts.has(n)) continue;
+      const src = ws.model.__srcOf(n, rid);
+      const rs = sourceRows(ws.model, src);
+      if (!rs.length) continue;
+      const shown = rs.slice(0, 40);
+      kids.push(el('details', { class: 'srcrows', 'data-keep': 'src:' + n },
+        el('summary', { text: `{${n}} の中身の行：${src.slice(2)}（${rs.length}）` }),
+        el('div', { class: 'chips' }, shown.map(r => el('button', { class: 'chip', title: r.label, onclick: () => go(r.path, r.key), text: `${r.label.includes('.') ? r.label.split('.').slice(-2, -1)[0] : r.label}：${r.text ? r.text.slice(0, 24) + (r.text.length > 24 ? '…' : '') : '（空）'}` })),
+          rs.length > shown.length ? el('span', { class: 'hint', text: `ほか ${rs.length - shown.length}` }) : null)));
+    }
+  }
   for (const [n, a] of alts) kids.push(el('div', { class: 'chips' }, el('span', { class: 'hint', text: `{${n}} の中身：` }),
     a.ids.map(x => { const tg = ws.model.targets({ target: x, type: 'tx' }); return el('button', { class: 'chip', onclick: () => tg.length && go(tg[0].path, tg[0].key), text: ws.model.txText(x) ?? x }); }),
     a.empty ? el('span', { class: 'hint', text: 'または空' }) : null));
@@ -742,7 +758,7 @@ function renderReading(tb, l, text) {
       if (a.empty) vals.push('');
       if (vals.length) altPool.set(n, [...new Set(vals)]);
     }
-    const sampleFor = k => altPool.get(k) ?? ws.model.__sampleFor(k);
+    const sampleFor = k => altPool.get(k) ?? ws.model.__sampleFor(k, id);
     const ss = samples(text, values.args, { ...base, pcText, sampleFor });
     out.push(el('div', { class: 'box samples' }, el('h3', { text: '見本の文' }), ss.map(s => el('div', { class: s.me ? 'me' : '', text: s.text })),
       ss.missing.length ? el('div', { class: 'hint', text: `見本なし：${ss.missing.map(x => '{' + x + '}').join('・')}（data/editor/samples.tsv に足すと本物の値になる）` }) : null));

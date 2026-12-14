@@ -94,35 +94,62 @@ export function samples(text, args, ctx) {
   return out;
 }
 
-/** samples.tsv から、名前 → 見本の値（'person' なら人）を引く関数を作る。 */
-export function sampleSource(model) {
+/** samples.tsv の出どころ：(名前, 文の id) → 「表:T.列」などの文字列。「id|名前」（id の最後が * なら頭）が、名前だけの行より先。 */
+export function sourceOf(model) {
   const tb = [...model.tables.values()].find(x => x.path.endsWith('data/editor/samples.tsv'));
-  const spec = new Map();
-  if (tb) for (const l of tb.t.lines) if (l.kind === 'row') spec.set((l.cells[0] ?? '').trim(), (l.cells[1] ?? '').trim());
+  const byName = new Map(), exact = new Map(), heads = [];
+  if (tb) for (const l of tb.t.lines) {
+    if (l.kind !== 'row') continue;
+    const k = (l.cells[0] ?? '').trim(), src = (l.cells[1] ?? '').trim();
+    const bar = k.indexOf('|');
+    if (bar < 0) { byName.set(k, src); continue; }
+    const id = k.slice(0, bar), name = k.slice(bar + 1);
+    if (id.endsWith('*')) heads.push({ head: id.slice(0, -1), name, src }); else exact.set(id + '|' + name, src);
+  }
+  heads.sort((a, b) => b.head.length - a.head.length);
+  return (name, id = '') => exact.get(id + '|' + name) ?? heads.find(h => h.name === name && id.startsWith(h.head))?.src ?? byName.get(name) ?? null;
+}
+
+/** 出どころ「表:T.列」の中身の行：[{ path, key, text, label }]（文の表へ移した列は、その文の行）。 */
+export function sourceRows(model, src) {
+  if (!src?.startsWith('表:')) return [];
+  const [t, c] = src.slice(2).split('.');
+  const target = model.tableByName(t);
+  if (!target) return [];
+  const ci = target.t.header.indexOf(c);
+  const moved = ci < 0 && model.textcols?.get(t)?.find(d => d.col === c);
+  const out = [];
+  for (const l of target.t.lines) {
+    if (l.kind !== 'row') continue;
+    if (ci >= 0) { out.push({ path: target.path, key: l.key, text: (l.cells[ci] ?? '').trim(), label: l.key }); continue; }
+    if (!moved) continue;
+    const id = model.textId(target, l, moved.field);
+    const hit = id && model.tx.get(id)?.[0];
+    if (hit) out.push({ path: hit.path, key: hit.key, text: model.txText(id) ?? '', label: id });
+    else out.push({ path: target.path, key: l.key, text: '', label: id ?? l.key });
+  }
+  return out;
+}
+
+/** samples.tsv から、(名前, 文の id) → 見本の値（'person' なら人）を引く関数を作る。 */
+export function sampleSource(model) {
+  const srcOf = sourceOf(model);
   const cache = new Map();
-  return name => {
-    if (cache.has(name)) return cache.get(name);
-    const src = spec.get(name);
+  return (name, id = '') => {
+    const src = srcOf(name, id);
+    if (cache.has(src)) return cache.get(src);
     let v = null;
     if (src === '人') v = 'person';
     else if (src?.startsWith('一覧:')) v = src.slice(3).split('|').filter(Boolean);
     else if (src?.startsWith('表:')) {
-      const [t, c] = src.slice(2).split('.');
-      const target = model.tableByName(t);
-      const ci = target ? target.t.header.indexOf(c) : -1;
-      // 文面4 で名前・説明を文の表へ移した表は、そちらから（「名前」→ name、「説明」→ desc）
-      const moved = target && ci < 0 && model.textcols?.get(t)?.find(d => d.col === c);
-      if (ci >= 0 || moved) {
-        const rs = target.t.lines.filter(l => l.kind === 'row');
-        const all = [...new Set(rs.map(l => ci >= 0 ? (l.cells[ci] ?? '').trim() : model.rowText(target, l, moved.field)).filter(Boolean))];
-        if (all.length) {
-          const longest = all.reduce((a, b) => (b.length > a.length ? b : a));
-          const shortest = all.reduce((a, b) => (b.length < a.length ? b : a));
-          v = [...new Set([all[0], longest, shortest, ...all])];
-        }
+      const all = [...new Set(sourceRows(model, src).map(r => r.text).filter(Boolean))];
+      if (all.length) {
+        const longest = all.reduce((a, b) => (b.length > a.length ? b : a));
+        const shortest = all.reduce((a, b) => (b.length < a.length ? b : a));
+        v = [...new Set([all[0], longest, shortest, ...all])];
       }
     }
-    cache.set(name, v);
+    cache.set(src, v);
     return v;
   };
 }
