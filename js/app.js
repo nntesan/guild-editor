@@ -9,6 +9,7 @@ import { candidates, tokens, joinTokens, checkCell, keyColumn } from './columns.
 import { samples, sampleSource } from './sample.js';
 import { sameValues, editKey } from './edits.js';
 import { effectsOf, sourcesOf, reactionFor, actsOf } from './acts.js';
+import { viewFields, valueCounts, applyView } from './listview.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, attrs = {}, ...kids) => {
@@ -28,13 +29,14 @@ const LIST_LIMIT = 400;
 const ws = new Workspace(store);
 let settings = { token: '', repo: 'nntesan/guild', branch: 'main', confirm: true };
 let problems = new Map();      // path → Map key → [誤り]
-const ui = { path: null, key: null, query: '', history: [] };
+const ui = { path: null, key: null, query: '', history: [], views: {}, visible: [] };
 
 // ───────── 始まり ─────────
 
 async function start() {
   settings = { ...settings, ...((await store.get('settings')) ?? {}) };
   await ws.load();
+  ui.views = (await store.get('views')) ?? {};
   refreshProblems();
   bind();
   readHash();
@@ -62,6 +64,7 @@ function bind() {
   for (const id of ['f-state', 'f-edited', 'f-errors']) $(id).onchange = renderRows;
   $('s-save').onclick = saveSettings;
   $('send-go').onclick = e => { e.preventDefault(); doSend(); };
+  window.addEventListener('keydown', e => { if (e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); document.activeElement?.blur?.(); step(e.key === 'ArrowDown' ? 1 : -1); } });
   window.addEventListener('hashchange', () => { readHash(); renderRows(); renderDetail(); });
 }
 
@@ -168,16 +171,20 @@ function rowMatches(tb, l, q) {
 
 function renderRows() {
   const box = $('rows');
-  if (!ws.model) { box.replaceChildren(); $('list-title').textContent = ''; return; }
+  if (!ws.model) { box.replaceChildren(); $('list-title').textContent = ''; renderViewBar(null); return; }
   const st = $('f-state').value, onlyEdited = $('f-edited').checked, onlyErr = $('f-errors').checked;
   const edited = new Set(ws.edits.map(e => e.path + '\u0000' + e.key));
   const tables = ui.query ? ws.model.list() : [ws.model.table(ui.path)].filter(Boolean);
+  const single = !ui.query && tables.length === 1 ? tables[0] : null;
+  renderViewBar(single);
   // 日本語の名前の辞書（「長剣」→ items の Sword_Long）
   const dictHits = ui.query ? (ws.model.words.get(ui.query) ?? []) : [];
   const out = [];
+  const visible = [];
   let count = 0;
   const pushRow = (tb, l) => {
     count++;
+    visible.push({ path: tb.path, key: l.key });
     if (out.length >= LIST_LIMIT) return;
     const ps = problems.get(tb.path)?.get(l.key) ?? [];
     const stI = col(tb.t, 'state');
@@ -195,11 +202,12 @@ function renderRows() {
   for (const h of dictHits) { const tb = ws.model.table(h.path); const l = ws.model.line(h.path, h.key); if (l) pushRow(tb, l); }
   const dictSet = new Set(dictHits.map(h => h.path + '\u0000' + h.key));
   // act_sources：対象（タグ）で見る
-  const fxTag = !ui.query && tables.length === 1 && tables[0].name === 'act_sources' ? ui.fxTag : null;
-  if (!ui.query && tables.length === 1 && tables[0].name === 'act_sources') out.push(fxBar(tables[0]));
+  const fxTag = single?.name === 'act_sources' ? ui.fxTag : null;
+  if (single?.name === 'act_sources') out.push(fxBar(single));
   if (fxTag) { const mx = fxMatrix(fxTag); if (mx) out.push(mx); }
   for (const tb of tables) {
     const stI = col(tb.t, 'state');
+    const ls = [];
     for (const l of rows(tb.t)) {
       if (dictSet.has(tb.path + '\u0000' + l.key)) continue;
       if (st && (stI < 0 || l.cells[stI] !== st)) continue;
@@ -207,13 +215,97 @@ function renderRows() {
       if (onlyErr && !(problems.get(tb.path)?.get(l.key)?.some(p => p.level === 'err'))) continue;
       if (!rowMatches(tb, l, ui.query)) continue;
       if (fxTag && !(cellsByName(tb.t, l)['対象'] ?? '').split('|').map(x => x.trim()).includes(fxTag)) continue;
-      pushRow(tb, l);
+      ls.push(l);
+    }
+    // 並べ方と絞り（表を一つ見ているときだけ。見るだけで、ファイルの順は変えない）
+    const view = tb === single ? ui.views[tb.path] : null;
+    for (const { line, head } of view ? applyView(ws.model, tb, ls, view) : ls.map(line => ({ line, head: null }))) {
+      if (head && out.length < LIST_LIMIT) out.push(groupHead(tb, view, head));
+      pushRow(tb, line);
     }
   }
+  ui.visible = visible;
   $('list-title').textContent = ui.query ? `「${ui.query}」${count} 行` : `${ws.model.table(ui.path)?.name ?? '表を選ぶ'}　${count} 行`;
   if (count > LIST_LIMIT) out.push(el('div', { class: 'more', text: `ほか ${count - LIST_LIMIT} 行。検索や絞り込みで狭める。` }));
   if (!out.length) out.push(el('div', { class: 'empty', text: ui.path || ui.query ? '合う行がない' : '左の一覧から表を選ぶ' }));
   box.replaceChildren(...out);
+}
+
+// ───────── 並べる・絞る ─────────
+
+function setView(tb, v) {
+  const cur = { ...(ui.views[tb.path] ?? {}), ...v };
+  if (!cur.sort) { delete cur.sort; delete cur.desc; }
+  if (!cur.filter || !cur.values?.length) { delete cur.filter; delete cur.values; if (v.filter) cur.filter = v.filter; }
+  if (cur.filter && !cur.values) cur.values = [];
+  if (Object.keys(cur).length) ui.views[tb.path] = cur; else delete ui.views[tb.path];
+  store.set('views', ui.views).catch(() => {});
+  renderRows();
+}
+
+/** 見出し（並べた欄の値が変わる所）。押すとその値だけに絞る／もう一度で戻す。 */
+function groupHead(tb, view, head) {
+  const on = view.filter === view.sort && view.values?.length === 1 && view.values[0] === head.value;
+  return el('button', { class: 'grp' + (on ? ' on' : ''), title: on ? '絞りを外す' : 'この値だけにする',
+    onclick: () => setView(tb, on ? { values: [] } : { filter: view.sort, values: [head.value] }) },
+    el('span', { text: head.value }), el('span', { class: 'n', text: `${head.n} 行` }));
+}
+
+function renderViewBar(tb) {
+  const bar = $('viewbar');
+  const fields = tb ? viewFields(ws.model, tb) : [];
+  if (!fields.length) { bar.hidden = true; bar.replaceChildren(); return; }
+  bar.hidden = false;
+  const view = ui.views[tb.path] ?? {};
+  const sortSel = el('select', { title: '並べる（見るだけ。ファイルの順は変えない）', onchange: () => setView(tb, { sort: sortSel.value || null, desc: false }) },
+    el('option', { value: '', text: '並べる：ファイルの順' }),
+    ...fields.map(f => el('option', { value: f.name, text: `並べる：${f.name}` })));
+  sortSel.value = fields.some(f => f.name === view.sort) ? view.sort : '';
+  const groups = fields.filter(f => f.group);
+  const kids = [sortSel];
+  if (sortSel.value) kids.push(el('button', { class: 'dir', title: '向きを変える', onclick: () => setView(tb, { desc: !view.desc }), text: view.desc ? '↓ 大きい順' : '↑ 小さい順' }));
+  if (groups.length) {
+    const fSel = el('select', { title: '絞る欄', onchange: () => setView(tb, { filter: fSel.value || null, values: [] }) },
+      el('option', { value: '', text: '絞る：なし' }),
+      ...groups.map(f => el('option', { value: f.name, text: `絞る：${f.name}` })));
+    fSel.value = groups.some(f => f.name === view.filter) ? view.filter : '';
+    kids.push(fSel);
+    const ff = groups.find(f => f.name === fSel.value);
+    if (ff) {
+      const have = new Set(view.values ?? []);
+      const chips = valueCounts(ws.model, tb, ff).map(({ value, n }) => el('button', { class: 'chip' + (have.has(value) ? ' on' : ''),
+        onclick: () => setView(tb, { filter: ff.name, values: have.has(value) ? [...have].filter(x => x !== value) : [...have, value] }) },
+        value, el('span', { class: 'n', text: n })));
+      kids.push(el('div', { class: 'vchips' }, ...chips,
+        have.size ? el('button', { class: 'chip clear', onclick: () => setView(tb, { values: [] }), text: '× 全部に戻す' }) : null));
+    }
+  }
+  bar.replaceChildren(...kids);
+}
+
+/** 今の行の一覧での位置。直して絞りから外れたときは、さっきまでいた位置（次の行がそこへ詰まる）。 */
+function where() {
+  const i = ui.visible.findIndex(v => v.path === ui.path && v.key === ui.key);
+  if (i >= 0) { ui.pos = { path: ui.path, key: ui.key, i }; return { i, prev: i - 1, next: i + 1 }; }
+  if (ui.pos && ui.pos.path === ui.path && ui.pos.key === ui.key) return { i: -1, prev: ui.pos.i - 1, next: ui.pos.i };
+  return null;
+}
+
+function stepper() {
+  const w = where();
+  if (!w || !ui.visible.length) return null;
+  const has = j => j >= 0 && j < ui.visible.length;
+  return el('span', { class: 'stepper' },
+    el('button', { disabled: has(w.prev) ? null : '', onclick: () => step(-1), title: '一覧の前の行（Alt+↑）', text: '↑ 前' }),
+    el('span', { class: 'pos', text: w.i >= 0 ? `${w.i + 1} / ${ui.visible.length}` : `一覧の外 / ${ui.visible.length}` }),
+    el('button', { disabled: has(w.next) ? null : '', onclick: () => step(1), title: '一覧の次の行（Alt+↓）', text: '次 ↓' }));
+}
+
+/** 一覧に見えている順で、次・前の行へ（絞った行を順に直す）。 */
+function step(d) {
+  const w = where();
+  const n = w && ui.visible[d < 0 ? w.prev : w.next];
+  if (n) go(n.path, n.key, false);
 }
 
 function scrollRowIntoView() {
@@ -239,7 +331,8 @@ function renderDetail() {
     ui.history.length ? el('button', { onclick: back, text: '← 戻る' }) : null,
     el('span', { class: 'tname', text: tb.name }),
     el('span', { class: 'key', text: l.key }),
-    edit ? el('span', { class: 'dot edited', title: '直した' }) : null));
+    edit ? el('span', { class: 'dot edited', title: '直した' }) : null,
+    stepper()));
 
   // 表の頭の注釈
   const notes = t.lines.filter(x => x.kind === 'note' && x.raw.trim().startsWith('#')).map(x => x.raw.trim().replace(/^#\s?/, ''));

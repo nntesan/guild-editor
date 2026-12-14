@@ -178,3 +178,17 @@ button.todo-make { margin-top: 6px; border-color: #e0b050; color: #e0b050; }
 .chip .ratiobox small { color: var(--sub); font-size: 12px; min-width: 2.6em; }
 .cand.free { border: 1px dashed #e0b050; }
 .cellerr.todoerr { color: #e0b050; }
+
+/* 並べる・絞る（見るだけ） */
+.viewbar { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.viewbar[hidden] { display: none; }
+.viewbar .dir { min-height: 36px; }
+.viewbar .vchips { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; max-height: 7.5em; overflow-y: auto; }
+.viewbar .chip { min-height: 34px; padding: 4px 10px; border-radius: 16px; border: 1px solid var(--line); background: var(--bg); font-size: 14px; }
+.viewbar .chip.on { background: var(--sel); border-color: currentColor; font-weight: bold; }
+.viewbar .chip .n, .rows .grp .n { margin-left: 6px; opacity: .6; font-size: 12px; }
+.rows .grp { display: flex; width: 100%; justify-content: space-between; align-items: center; border: 0; border-radius: 0; border-bottom: 1px solid var(--line); background: var(--panel); padding: 6px 10px; font-weight: bold; text-align: left; }
+.rows .grp.on { background: var(--sel); }
+.crumbs .stepper { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; }
+.crumbs .stepper .pos { font-size: 13px; opacity: .7; }
+.crumbs .stepper button[disabled] { opacity: .35; }
