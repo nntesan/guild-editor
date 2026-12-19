@@ -6,7 +6,7 @@ import { rows, col, cellsByName, unescapeCell, escapeCell } from './tsv.js';
 import { HOLE_RX, argKinds, todoId } from './model.js';
 import { checkAll, checkRow } from './check.js';
 import { candidates, tokens, joinTokens, checkCell, keyColumn } from './columns.js';
-import { samples, sampleSource, sourceOf, sourceRows } from './sample.js';
+import { samples, sampleSource, sourceOf, sourceRows, holeUsers, holeSources, usersFor } from './sample.js';
 import { sameValues, editKey } from './edits.js';
 import { effectsOf, sourcesOf, reactionFor, actsOf } from './acts.js';
 import { viewFields, valueCounts, applyView } from './listview.js';
@@ -383,6 +383,9 @@ function renderDetail() {
   if (owner) kids.push(el('div', { class: 'box moved' }, el('h3', { text: 'この文の持ち主' }),
     el('button', { class: 'go', onclick: () => go(owner.path, owner.key), text: `${ws.model.table(owner.path).name} › ${owner.key} の「${owner.col}」` })));
 
+  // 2026-12-19 esan：この行の値（名前など）を差し込む文へ
+  kids.push(...valueUsers(tb, l, id));
+
   // 行列表のつながり：行い → reactions（表B）・exceptions（表C）の結果、reactions → その作用を加える行い
   if (['act_sources', 'spells', 'items'].includes(tb.name) && t.header.includes('作用') && (values['作用'] ?? '').trim()) kids.push(fxBox(tb, l, values));
   if (tb.name === 'reactions') {
@@ -734,6 +737,14 @@ function renderReading(tb, l, text) {
           rs.length > shown.length ? el('span', { class: 'hint', text: `ほか ${rs.length - shown.length}` }) : null)));
     }
   }
+  // 2026-12-19 esan：同じ差し込みを使うほかの文へ（検索の字を打たずに）
+  if (tb.kind === 'tx' || tb.kind === 'triggers') {
+    const rid = (l.cells[0] ?? '').trim();
+    for (const n of Object.keys(kinds)) {
+      const us = usersFor(holeUsersOf(), n).filter(u => !(u.path === tb.path && u.key === l.key));
+      if (us.length) kids.push(userBox(`{${n}} を使うほかの文`, us, 'use:' + n));
+    }
+  }
   for (const [n, a] of alts) kids.push(el('div', { class: 'chips' }, el('span', { class: 'hint', text: `{${n}} の中身：` }),
     a.ids.map(x => { const tg = ws.model.targets({ target: x, type: 'tx' }); return el('button', { class: 'chip', onclick: () => tg.length && go(tg[0].path, tg[0].key), text: ws.model.txText(x) ?? x }); }),
     a.empty ? el('span', { class: 'hint', text: 'または空' }) : null));
@@ -766,6 +777,41 @@ function renderReading(tb, l, text) {
     if (live.length) out.push(el('div', { class: 'box probs' }, el('h3', { text: 'いま書いている文の誤り' }), live.map(p => el('div', { class: p.level, text: '× ' + p.msg }))));
   }
   slot.replaceChildren(...out);
+}
+
+function holeUsersOf() {
+  if (ws.model.__users === undefined) ws.model.__users = holeUsers(ws.model);
+  return ws.model.__users;
+}
+
+/** 文の行の一覧（押すとその行へ）。多ければ畳む。 */
+function userBox(title, us, keep) {
+  const shown = us.slice(0, 40);
+  const chip = u => {
+    const t = ws.model.txText(u.id) ?? '';
+    return el('button', { class: 'chip', title: u.id, onclick: () => go(u.path, u.key), text: `${u.id}：${t.slice(0, 20)}${t.length > 20 ? '…' : ''}` });
+  };
+  return el('details', { class: 'srcrows', 'data-keep': keep },
+    el('summary', { text: `${title}（${us.length}）` }),
+    el('div', { class: 'chips' }, shown.map(chip), us.length > shown.length ? el('span', { class: 'hint', text: `ほか ${us.length - shown.length}` }) : null));
+}
+
+/** 表の行（または、その行の名前・説明の文の行）の値を差し込む文：samples.tsv の「表:T.列」から。 */
+function valueUsers(tb, l, id) {
+  if (ws.model.__holeSrc === undefined) ws.model.__holeSrc = holeSources(ws.model);
+  let tname = tb.name, col = null;
+  if (tb.kind === 'tx') {
+    const owner = ws.model.textOwner?.get(id);
+    if (!owner) return [];
+    tname = ws.model.table(owner.path).name; col = owner.col;
+  }
+  const out = [];
+  for (const s of ws.model.__holeSrc.get(tname) ?? []) {
+    if (col && s.col !== col) continue;
+    const us = usersFor(holeUsersOf(), s.name, s.only);
+    if (us.length) out.push(userBox(`この表の「${s.col}」を {${s.name}} に差し込む文`, us, 'val:' + s.name + '|' + s.only));
+  }
+  return out;
 }
 
 /** memo の「名＝(条件 ? 〔id〕 : 〔id〕)」から、差し込みごとの中身の文の id を拾う：名 → { ids, empty }。 */

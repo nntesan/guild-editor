@@ -29,3 +29,15 @@ test('中身の行：文の表へ移した列は、その文の行（towns.<町>
   const v = sampleSource(m)('desc', 'ui.host.run.start_place');
   assert.ok(v.includes(rs[0].text));
 });
+
+test('差し込みを使う文：{work} は基礎依頼の文に、表の行（basicjobs の名前）からも引ける', async () => {
+  const { holeUsers, holeSources, usersFor } = await import('../js/sample.js');
+  const users = holeUsers(m);
+  const ids = usersFor(users, 'work').map(u => u.id);
+  assert.ok(ids.includes('choice.job.line') && ids.includes('ui.term.fired'), ids.join(','));
+  const src = holeSources(m).get('basicjobs') ?? [];
+  assert.ok(src.some(s => s.name === 'work' && s.col === '名前'));
+  // 文だけの行（id|名前）は、その文だけ
+  const only = usersFor(users, 'desc', 'ui.travel.arrived');
+  assert.ok(only.length >= 1 && only.every(u => u.id === 'ui.travel.arrived'));
+});

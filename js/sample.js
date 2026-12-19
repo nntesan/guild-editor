@@ -153,3 +153,46 @@ export function sampleSource(model) {
     return v;
   };
 }
+
+/** 差し込みの名前 → それを使う文の行 [{ path, key, id }]（文の表ときっかけの表の text・desc。2026-12-19 esan：差し込みから同じ差し込みの文へ飛ぶ）。 */
+export function holeUsers(model) {
+  const map = new Map();
+  for (const tb of model.tables.values()) {
+    if (tb.kind !== 'tx' && tb.kind !== 'triggers') continue;
+    const cols = ['text', 'desc'].map(c => tb.t.header.indexOf(c)).filter(i => i >= 0);
+    for (const l of tb.t.lines) {
+      if (l.kind !== 'row') continue;
+      const names = new Set();
+      for (const ci of cols) for (const m of (l.cells[ci] ?? '').matchAll(/\{([A-Za-z_0-9]+)(?::[^{}]*)?\}/g)) names.add(m[1]);
+      for (const n of names) {
+        if (!map.has(n)) map.set(n, []);
+        map.get(n).push({ path: tb.path, key: l.key, id: (l.cells[0] ?? '').trim() });
+      }
+    }
+  }
+  return map;
+}
+
+/** samples.tsv の出どころ「表:T.列」から：表の名前 → [{ col, name, only }]（only は「文の id|名前」の id。* で終われば頭）。表の行から、その値を差し込む文へ飛ぶため。 */
+export function holeSources(model) {
+  const tb = [...model.tables.values()].find(x => x.path.endsWith('data/editor/samples.tsv'));
+  const map = new Map();
+  if (tb) for (const l of tb.t.lines) {
+    if (l.kind !== 'row') continue;
+    const k = (l.cells[0] ?? '').trim(), src = (l.cells[1] ?? '').trim();
+    if (!src.startsWith('表:')) continue;
+    const [t, col] = src.slice(2).split('.');
+    const bar = k.indexOf('|');
+    const name = bar < 0 ? k : k.slice(bar + 1), only = bar < 0 ? '' : k.slice(0, bar);
+    if (!map.has(t)) map.set(t, []);
+    map.get(t).push({ col, name, only });
+  }
+  return map;
+}
+
+/** その差し込みを使う文のうち、only（「文の id」・「頭*」）に合うもの。 */
+export function usersFor(users, name, only = '') {
+  const list = users.get(name) ?? [];
+  if (!only) return list;
+  return only.endsWith('*') ? list.filter(u => u.id.startsWith(only.slice(0, -1))) : list.filter(u => u.id === only);
+}
