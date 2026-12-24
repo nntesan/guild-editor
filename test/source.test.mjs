@@ -17,7 +17,7 @@ test('出どころ：文だけの行（id|名前）・頭（*）・名前だけ�
   assert.equal(src('desc', 'choice.mark.spring.ask'), '表:marks.説明');
   assert.equal(src('s_name', 'choice.faith.road_shrine_event.ask'), '表:shrines.名前');
   assert.equal(src('s_name', 'ui.town.temple.spell'), '表:spells.名前');
-  assert.equal(src('desc', 'ui.nothing'), null);
+  assert.equal(src('no_such_hole', 'ui.nothing'), null);
 });
 
 test('中身の行：文の表へ移した列は、その文の行（towns.<町>.desc）へ飛べる', () => {
