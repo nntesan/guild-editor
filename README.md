@@ -19,6 +19,19 @@ Guild の表（`GuildSim/data` の .tsv と Unity の演出表）を、ブラウ
 | `js/github.js` | GitHub の Git Data API |
 | `js/app.js` | 画面 |
 
+## 大河の年表（`saga.html`）
+
+縦に年、横に立場と人を並べ、出来事を読み書きするページ。設計は `GuildSim/docs/design-saga-timeline.md`。中身は guild の `GuildSim/docs/saga/` から読む（**このリポジトリは公開なので、筋書きの中身は試験にも入れない**）。
+
+| ファイル | 中身 |
+|---|---|
+| `js/saga/event.js` | 出来事のファイルの読み書きと、項目ごとの混ぜ |
+| `js/saga/work.js` | 取ってくる・下書き・食い違い・送る |
+| `js/saga/model.js` | 列・人（年ごとの年齢と立場）・貴族の表の重ね |
+| `js/saga/app.js` | 画面 |
+
+トークンは表のエディタと同じものを使う。写しと下書きは `saga.` で始まる名前で別にしまう。
+
 ## 試験
 
 ```

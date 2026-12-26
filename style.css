@@ -198,3 +198,4 @@ button.todo-make { margin-top: 6px; border-color: #e0b050; color: #e0b050; }
 .localbox[hidden], .localbox button[hidden] { display: none; }
 .inactive { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 20; display: flex; align-items: center; justify-content: center; }
 .inactive > div { background: var(--panel); color: var(--ink); padding: 20px 24px; border-radius: 12px; max-width: 420px; }
+.bar .tolink { color: var(--bg); padding: 10px 8px; }
