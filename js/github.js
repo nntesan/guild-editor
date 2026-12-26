@@ -40,12 +40,12 @@ export class GitHub {
     return ref.object.sha;
   }
 
-  /** そのコミットの、読み込む表の一覧：[{ path, sha }]。 */
-  async listFiles(commitSha) {
+  /** そのコミットの、読み込むファイルの一覧：[{ path, sha }]。want：読み込むパスか（既定は表のエディタの表）。 */
+  async listFiles(commitSha, want = wanted) {
     const c = await this.call('GET', `/git/commits/${commitSha}`);
     const tree = await this.call('GET', `/git/trees/${c.tree.sha}?recursive=1`);
     if (tree.truncated) throw new Error('リポジトリのファイルが多すぎて一覧が切れた');
-    return tree.tree.filter(e => e.type === 'blob' && wanted(e.path)).map(e => ({ path: e.path, sha: e.sha }));
+    return tree.tree.filter(e => e.type === 'blob' && want(e.path)).map(e => ({ path: e.path, sha: e.sha }));
   }
 
   async blobText(sha) {
@@ -57,13 +57,13 @@ export class GitHub {
 
   /**
    * ファイルを一つのコミットにして枝を進める（早送りだけ。枝が先に進んでいたら status 422 の誤り）。
-   * files：{ パス: 中身 }。返り値：新しいコミットの sha。
+   * files：{ パス: 中身 }（中身が null ならファイルを消す）。返り値：新しいコミットの sha。
    */
   async commit(parentSha, files, message) {
     const parent = await this.call('GET', `/git/commits/${parentSha}`);
     const tree = await this.call('POST', '/git/trees', {
       base_tree: parent.tree.sha,
-      tree: Object.entries(files).map(([path, content]) => ({ path, mode: '100644', type: 'blob', content })),
+      tree: Object.entries(files).map(([path, content]) => (content === null ? { path, mode: '100644', type: 'blob', sha: null } : { path, mode: '100644', type: 'blob', content })),
     });
     const c = await this.call('POST', '/git/commits', { message, tree: tree.sha, parents: [parentSha] });
     await this.call('PATCH', `/git/refs/heads/${encodeURIComponent(this.branch)}`, { sha: c.sha, force: false });

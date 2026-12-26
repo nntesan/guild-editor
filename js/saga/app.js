@@ -1,0 +1,453 @@
+// 大河の年表の画面。中身は SagaWork（写しと下書き）と SagaModel（列・人・貴族）が持ち、ここは見せ方と操作だけ。
+import * as store from '../store.js';
+import { GitHub } from '../github.js';
+import { SagaWork, EVENTS } from './work.js';
+import { SagaModel, byYear, covers, cell, involves } from './model.js';
+import { BODY, VIEW, num, people, parseEvent } from './event.js';
+
+const $ = id => document.getElementById(id);
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'text') e.textContent = v;
+    else if (k === 'value' || k === 'checked') e[k] = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat(9)) if (c !== null && c !== undefined && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return e;
+};
+
+const FIRST = 0, LAST = 80;   // いつも並べる年の幅。外の年の出来事があれば広がる
+const work = new SagaWork(store);
+let model = new SagaModel(null);
+let settings = {};
+let ui = { hidden: [], people: [], top: null };   // 端末が覚える見せ方
+let open = null;       // 開いている出来事のパス
+let editing = false;
+let fresh = null;      // まだ表題のない新しい出来事 { path, f }
+let who = null;        // 詳細で押した人
+let inactive = false;
+let pushed = false;    // この画面から詳細を開いた（戻るボタンで年表に戻れる）
+
+// ───────── 始まり ─────────
+
+async function start() {
+  await oneTab();
+  settings = { repo: 'nntesan/guild', branch: 'main', ...((await store.get('settings')) ?? {}) };
+  ui = { ...ui, ...((await store.get('saga.ui')) ?? {}) };
+  await work.load();
+  model = new SagaModel(work.snapshot?.files);
+  bind();
+  readHash();
+  render();
+  if (ui.top !== null) scrollToYear(ui.top);
+  navigator.storage?.persist?.().catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (work.snapshot && settings.token && navigator.onLine && !editing) pull(true);
+}
+
+/** 開いているタブは一つだけ。前のタブは下書きをしまってから手を引く。 */
+async function oneTab() {
+  if (typeof BroadcastChannel === 'undefined') return;
+  const ch = new BroadcastChannel('guild-saga');
+  const me = Math.random().toString(36).slice(2);
+  ch.onmessage = async e => {
+    if (e.data?.type !== 'hello' || e.data.me === me || inactive) return;
+    await flush();
+    inactive = true;
+    ch.postMessage({ type: 'bye', to: e.data.me });
+    document.body.append(el('div', { class: 'inactive' }, el('div', {}, el('h2', { text: '別のタブで開いています' }),
+      el('p', { text: '下書きはしまってあります。このタブは閉じてかまいません。' }), el('button', { onclick: () => location.reload(), text: 'このタブで書く' }))));
+  };
+  await new Promise(res => {
+    ch.addEventListener('message', e => { if (e.data?.type === 'bye' && e.data.to === me) res(); });
+    ch.postMessage({ type: 'hello', me });
+    setTimeout(res, 400);
+  });
+}
+
+function gh() {
+  const [owner, repo] = (settings.repo || 'nntesan/guild').split('/');
+  return new GitHub({ token: settings.token, owner, repo, branch: settings.branch || 'main' });
+}
+
+function bind() {
+  $('btn-pull').onclick = () => pull();
+  $('btn-send').onclick = openSend;
+  $('send-go').onclick = send;
+  $('btn-conflicts').onclick = openConflicts;
+  $('btn-settings').onclick = openSettings;
+  $('s-save').onclick = saveSettings;
+  $('btn-new').onclick = () => create(topYear(), '');
+  $('btn-people').onclick = () => { $('people-q').value = ''; renderPeople(); $('dlg-people').showModal(); };
+  $('people-q').oninput = renderPeople;
+  $('people-none').onclick = () => { ui.people = []; saveUi(); renderPeople(); renderChips(); renderGrid(); };
+  $('jump').onchange = () => { if ($('jump').value !== '') scrollToYear(Number($('jump').value)); $('jump').value = ''; };
+  $('grid').addEventListener('scroll', debounce(() => { if (!work.snapshot) return; ui.top = topYear(); saveUi(); }, 300));
+  $('grid').addEventListener('click', e => {
+    const b = e.target.closest('.ev');
+    if (b) { show(b.dataset.path); return; }
+    const td = e.target.closest('td');
+    if (td) create(Number(td.parentElement.dataset.y), td.dataset.lens ?? '', td.dataset.person);
+  });
+  window.addEventListener('hashchange', async () => { await flush(); readHash(); renderSide(); markOpen(); });
+  window.addEventListener('online', renderStatus);
+  window.addEventListener('offline', renderStatus);
+  window.addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+  window.addEventListener('unhandledrejection', e => toast(e.reason?.message || String(e.reason)));
+  window.addEventListener('keydown', e => { if (e.key === 'Escape' && open && !document.querySelector('dialog[open]')) close(); });
+}
+
+function debounce(f, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; }
+const saveUi = () => { store.set('saga.ui', ui).catch(() => {}); };
+
+// ───────── 開く・閉じる（# に出来事の名前を置くので、スマホの戻るボタンで年表に戻る） ─────────
+
+const idOf = path => path.startsWith(EVENTS) ? path.slice(EVENTS.length, -3) : path;
+const pathOf = id => id.startsWith('noble:') ? id : EVENTS + id + '.md';
+
+function readHash() {
+  let id = '';
+  try { id = decodeURIComponent(location.hash.slice(1)); } catch { /* 読めない # は年表 */ }
+  const path = id ? pathOf(id) : null;
+  if (path !== open) { editing = !!fresh && fresh.path === path; who = null; if (!editing) fresh = null; }
+  open = path && find(path) ? path : null;
+  if (!open) editing = false;
+}
+
+function show(path) {
+  if (path === open) return;
+  const hash = '#' + encodeURIComponent(idOf(path));
+  if (open) { history.replaceState(null, '', hash); window.dispatchEvent(new HashChangeEvent('hashchange')); }
+  else { pushed = true; location.hash = hash; }
+}
+
+async function close() {
+  if (pushed) { pushed = false; history.back(); return; }
+  history.replaceState(null, '', location.pathname + location.search);
+  await flush();
+  readHash(); renderSide(); markOpen();
+}
+
+const all = () => [...work.events(), ...model.fixed];
+function find(path) {
+  if (fresh?.path === path) return { path, f: fresh.f, draft: true };
+  if (path.startsWith('noble:')) return model.fixed.find(e => e.path === path);
+  const t = work.text(path);
+  return t === null ? undefined : { path, f: parseEvent(t), draft: path in work.drafts };
+}
+
+// ───────── 年表 ─────────
+
+function render() { renderStatus(); renderWelcome(); renderChips(); renderGrid(); renderSide(); }
+
+function renderStatus() {
+  const n = work.count;
+  $('btn-send').textContent = n ? `送る（${n}）` : '送る';
+  $('btn-send').disabled = !n;
+  $('btn-conflicts').hidden = !work.conflicts.length;
+  $('btn-conflicts').textContent = `食い違い ${work.conflicts.length}`;
+  $('status').textContent = [navigator.onLine ? '' : '電波なし', n ? `未送信 ${n} 件（この端末にしまってある）` : ''].filter(Boolean).join('・');
+}
+
+function renderWelcome() {
+  const w = $('welcome');
+  w.hidden = !!work.snapshot;
+  if (w.hidden) return;
+  w.replaceChildren(el('h2', { text: '大河の年表' }), el('p', { text: settings.token ? '最初に一度、年表を取ってきます。その後は電波がなくても開けます。' : '表のエディタと同じ GitHub のトークンを、設定に貼ってください。' }),
+    el('button', { class: 'primary', onclick: () => settings.token ? pull() : openSettings(), text: settings.token ? '取ってくる' : '設定を開く' }));
+}
+
+const shownLenses = () => model.lenses.filter(l => !ui.hidden.includes(l.name));
+
+function renderChips() {
+  const toggle = n => { ui.hidden = ui.hidden.includes(n) ? ui.hidden.filter(x => x !== n) : [...ui.hidden, n]; saveUi(); renderChips(); renderGrid(); };
+  const none = model.lenses.length > 0 && !shownLenses().length;
+  $('chips').replaceChildren(
+    ...ui.people.map(n => el('button', { class: 'p', title: `${n}の列をはずす`, onclick: () => togglePerson(n), text: `${n} ×` })),
+    ...(ui.people.length ? [el('button', { onclick: () => { ui.hidden = none ? [] : model.lenses.map(l => l.name); saveUi(); renderChips(); renderGrid(); }, text: none ? '立場の列も出す' : '人だけにする' })] : []),
+    ...model.lenses.map(l => el('button', { 'aria-pressed': String(!ui.hidden.includes(l.name)), title: l.desc, onclick: () => toggle(l.name), text: l.name })));
+}
+
+function togglePerson(n) {
+  ui.people = ui.people.includes(n) ? ui.people.filter(x => x !== n) : [...ui.people, n];
+  if (!ui.people.length && !shownLenses().length) ui.hidden = [];
+  saveUi(); renderChips(); renderGrid();
+}
+
+function card(e, main, text) {
+  const f = e.f, end = num(f['終わり']);
+  const cls = ['ev', main ? '' : 'see', e.fixed && main ? 'fixed' : '', e.life ? 'life' : '', main && !e.fixed && f['状態'] !== '決定' ? 'an' : '', main && f['柱'] === 'はい' ? 'pillar' : '', main && e.draft ? 'edited' : '', e.path === open ? 'on' : ''];
+  const sub = main && !e.life ? [f['季節'], end !== null ? `${end}年まで` : '', !e.fixed && f['状態'] !== '決定' ? '案' : ''].filter(Boolean).join('・') : '';
+  return el('button', { class: cls.filter(Boolean).join(' '), 'data-path': e.path }, main ? f['表題'] || '（表題なし）' : text, sub ? el('small', { text: sub }) : null);
+}
+
+function renderGrid() {
+  const g = $('grid'), x = g.scrollLeft, row = y => g.querySelector(`tr[data-y="${y}"]`);
+  const keep = topYear(), gapTop = (row(keep)?.offsetTop ?? 0) - g.scrollTop;   // 列や行の高さが変わっても、見ていた年を動かさない
+  const by = byYear(all()), lens = shownLenses();
+  const ys = [...by.keys()], from = Math.min(FIRST, ...ys), to = Math.max(LAST, ...ys);
+  const body = [];
+  for (let yr = from; yr <= to; yr++) {
+    const es = by.get(yr) ?? [];
+    const persons = ui.people.map(n => ({ n, es: es.filter(e => involves(e, n)) }));
+    const cells = lens.map(l => ({ l, items: cell(es, l.name) }));
+    const gap = !persons.some(p => p.es.length) && !cells.some(c => c.items.length);
+    body.push(el('tr', { class: gap ? 'gap' : null, 'data-y': yr }, el('th', { scope: 'row', text: yr }),
+      persons.map(p => el('td', { 'data-person': p.n }, p.es.length ? el('div', { class: 'age', text: model.at(p.n, yr).age }) : null, p.es.map(e => card(e, true)))),
+      cells.map(c => el('td', { 'data-lens': c.l.name }, c.items.map(i => card(i.e, i.main, i.text))))));
+  }
+  g.replaceChildren(el('table', {}, el('thead', {}, el('tr', {}, el('th', { text: '年' }),
+    ui.people.map(n => el('th', { class: 'p' }, n, el('small', { text: lifespan(n) }))), lens.map(l => el('th', { text: l.name })))), el('tbody', {}, body)));
+  g.scrollLeft = x;
+  if (row(keep)) g.scrollTop = row(keep).offsetTop - gapTop;
+  $('jump').replaceChildren(el('option', { value: '', text: '年へ飛ぶ' }), ...Array.from({ length: Math.floor((to - from) / 5) + 1 }, (_, i) => from + i * 5).map(v => el('option', { value: v, text: `${v}年` })));
+}
+
+function lifespan(n) {
+  const p = model.people.get(n);
+  return p && (p.born !== null || p.died !== null) ? `${p.born ?? '？'}〜${p.died ?? ''}年` : '';
+}
+
+const markOpen = () => document.querySelectorAll('#grid .ev').forEach(b => b.classList.toggle('on', b.dataset.path === open));
+
+function topYear() {
+  const g = $('grid'), top = g.getBoundingClientRect().top + (g.querySelector('thead')?.offsetHeight ?? 0) + 2;
+  for (const r of g.querySelectorAll('tbody tr')) if (r.getBoundingClientRect().bottom > top) return Number(r.dataset.y);
+  return FIRST;
+}
+function scrollToYear(y) {
+  const g = $('grid'), r = g.querySelector(`tr[data-y="${y}"]`);
+  if (r) g.scrollTop = r.offsetTop - (g.querySelector('thead')?.offsetHeight ?? 0);
+}
+
+// ───────── 詳細 ─────────
+
+function renderSide() {
+  const e = open ? find(open) : null;
+  $('main').classList.toggle('open', !!e);
+  if (!e) { $('side').replaceChildren(); return; }
+  $('side').replaceChildren(...(editing && !e.fixed ? form(e) : reading(e)));
+  $('side').scrollTop = 0;
+}
+
+function reading(e) {
+  const f = e.f, y = num(f['年']), end = num(f['終わり']), ns = people(f);
+  const views = model.lenses.filter(l => f[VIEW + l.name]);
+  const same = all().filter(o => o.path !== e.path && covers(o, y));
+  const whoBox = el('div');
+  const ppl = el('div', { class: 'ppl' }, ns.map(n => el('button', { 'data-n': n, onclick: () => pick(n) }, n, el('small', { text: model.at(n, y).age }))));
+  const pick = n => {
+    who = who === n ? null : n;
+    for (const b of ppl.children) b.classList.toggle('sel', b.dataset.n === who);
+    whoBox.replaceChildren(who ? whoCard(who, y) : '');
+  };
+  const out = [
+    el('div', { class: 'sidetop' }, el('button', { onclick: close, text: '年表へ戻る' }), e.fixed ? null : el('button', { class: 'primary', onclick: () => { editing = true; renderSide(); }, text: '書く' })),
+    el('h2', { text: f['表題'] || '（表題なし）' }),
+    el('p', { class: 'meta', text: [`${f['年']}年${end !== null ? `〜${end}年` : ''}${f['季節'] ? `の${f['季節']}` : ''}${f['月'] ? `${f['月']}月` : ''}`, f['町'], f['列'], e.fixed ? 'ゲームの貴族の表から（ここでは直せない）' : f['状態']].filter(Boolean).join('　') }),
+    ns.length ? el('h3', { text: '関わる人（押すと、この年の姿）' }) : null, ns.length ? ppl : null, whoBox,
+    views.length ? el('h3', { text: 'それぞれの目から' }) : null,
+    views.length ? el('dl', { class: 'views' }, views.map(l => [el('dt', { text: l.name }), el('dd', { text: f[VIEW + l.name] })])) : null,
+    f[BODY] ? el('h3', { text: '本文' }) : null, f[BODY] ? prose(f[BODY]) : null,
+    same.length ? el('h3', { text: '同じ年に、ほかで' }) : null,
+    same.length ? el('div', { class: 'also' }, same.map(o => el('button', { onclick: () => show(o.path) }, o.f['表題'], ' ', el('small', { text: o.f['列'] })))) : null,
+    e.draft ? el('div', { class: 'actions' }, el('button', { onclick: () => undo(e.path), text: '送っていない直しを捨てる' })) : null,
+  ].filter(Boolean);
+  if (who && ns.includes(who)) { const n = who; who = null; pick(n); } else who = null;
+  return out;
+}
+
+function whoCard(n, y) {
+  const p = model.people.get(n), a = model.at(n, y);
+  const list = all().filter(e => !e.life && involves(e, n)).sort((a, b) => num(a.f['年']) - num(b.f['年']));
+  const on = ui.people.includes(n);
+  return el('div', { class: 'who' }, el('b', { text: n }), `　${y}年に ${a.age}${p?.note ? `（${p.note}）` : ''}`,
+    el('p', { text: a.role }), p?.who ? el('p', { text: p.who }) : null,
+    el('button', { onclick: ev => { togglePerson(n); ev.target.textContent = ui.people.includes(n) ? '列からはずす' : '列に並べる'; }, text: on ? '列からはずす' : '列に並べる' }),
+    el('div', { class: 'also' }, list.map(e => el('button', { onclick: () => { who = n; const keep = n; show(e.path); who = keep; }, disabled: e.path === open }, `${e.f['年']}年　${e.f['表題']}`))));
+}
+
+/** 本文（段落・「- 」の箇条書き・「#」の見出し・**太字**だけの Markdown）。◇ の行は案の色で。 */
+function prose(text) {
+  const box = el('div', { class: 'prose' });
+  const inline = s => s.split(/(\*\*[^*]+\*\*)/).map(p => /^\*\*[^*]+\*\*$/.test(p) ? el('strong', { text: p.slice(2, -2) }) : p);
+  const cls = s => /^\s*(?:- )?◇/.test(s) ? 'd' : null;
+  for (const block of text.split(/\n\s*\n/)) {
+    let ul = null, para = null;
+    for (const line of block.split('\n')) {
+      const li = /^\s*- (.*)$/.exec(line), h = /^#+ (.*)$/.exec(line);
+      if (li) { para = null; if (!ul) box.append(ul = el('ul')); ul.append(el('li', { class: cls(line) }, inline(li[1]))); }
+      else if (h) { ul = para = null; box.append(el('h4', {}, inline(h[1]))); }
+      else if (para) para.append(el('br'), ...inline(line).map(x => x.nodeType ? x : document.createTextNode(x)));
+      else { ul = null; box.append(para = el('p', { class: cls(line) }, inline(line))); }
+    }
+  }
+  return box;
+}
+
+// ───────── 書く ─────────
+
+let pending = null;   // まだしまっていない直し { path, f }
+const later = debounce(() => flush(), 250);
+
+async function flush() {
+  if (!pending || inactive) return;
+  const p = pending;
+  pending = null;
+  if (fresh?.path === p.path) {
+    if (!p.f['表題'] && !p.f[BODY]) return;   // 何も書いていない新しい出来事はしまわない
+    fresh = null;
+  }
+  await work.edit(p.path, p.f);
+  const s = document.querySelector('.saved');
+  if (s) s.textContent = 'この端末にしまった（「送る」で main へ）';
+  renderStatus(); renderGrid();
+}
+
+function create(year, lens, person) {
+  const y = Number.isFinite(year) ? year : FIRST;
+  const path = `${EVENTS}${y < 0 ? 'm' + String(-y).padStart(2, '0') : String(y).padStart(3, '0')}-${Date.now().toString(36)}.md`;
+  fresh = { path, f: { 表題: '', 年: String(y), 列: lens || (person && model.people.get(person)?.lens) || model.lenses[0]?.name || '', 人: person ?? '', 状態: '案', [BODY]: '' } };
+  show(path);
+}
+
+function form(e) {
+  const f = { ...e.f };
+  const put = (k, v) => { f[k] = v; pending = { path: e.path, f: { ...f } }; const s = document.querySelector('.saved'); if (s) s.textContent = '…'; later(); };
+  const input = (k, label, attrs = {}) => el('label', {}, label, el('input', { id: 'f-' + k, value: f[k] ?? '', autocomplete: 'off', oninput: ev => put(k, ev.target.value.trim()), ...attrs }));
+  const select = (k, label, opts) => { const v = f[k] ?? ''; const s = el('select', { id: 'f-' + k, onchange: ev => put(k, ev.target.value) }, (opts.includes(v) ? opts : [v, ...opts]).map(o => el('option', { value: o, text: o || '—' }))); s.value = v; return el('label', {}, label, s); };
+  const area = (k, label, cls, rows) => el('label', {}, label, el('textarea', { id: 'f-' + k, class: cls, rows, value: f[k] ?? '', oninput: ev => put(k, ev.target.value) }));
+  const ppl = el('div', { class: 'ppl' });
+  const drawPeople = () => ppl.replaceChildren(...people(f).map(n => el('button', { type: 'button', title: 'はずす', onclick: () => { put('人', people(f).filter(x => x !== n).join(', ')); drawPeople(); } }, `${n} ×`, el('small', { text: model.at(n, num(f['年']) ?? 0).age || '表にまだない' }))));
+  const add = el('input', { id: 'f-add', list: 'dl-people', placeholder: '名前を入れて Enter', autocomplete: 'off', enterkeyhint: 'done' });
+  const addNow = () => { const n = add.value.trim(); if (!n) return; if (!people(f).includes(n)) put('人', [...people(f), n].join(', ')); add.value = ''; drawPeople(); };
+  add.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); addNow(); } });
+  add.addEventListener('change', addNow);
+  drawPeople();
+  $('dl-towns').replaceChildren(...[...new Set(work.events().map(x => x.f['町']).filter(Boolean))].map(t => el('option', { value: t })));
+  return [
+    el('div', { class: 'sidetop' }, el('button', { onclick: close, text: '年表へ戻る' }), el('button', { class: 'primary', onclick: async () => { addNow(); await flush(); editing = false; if (!find(open)) { close(); return; } renderSide(); }, text: '書き終える' })),
+    el('p', { class: 'saved', role: 'status' }),
+    el('div', { class: 'form' },
+      input('表題', '表題'),
+      el('div', { class: 'row' }, input('年', '年', { type: 'number', oninput: ev => { put('年', ev.target.value.trim()); drawPeople(); } }), input('終わり', '終わりの年', { type: 'number' }), select('季節', '季節', ['', '春', '夏', '秋', '冬'])),
+      el('div', { class: 'row' }, select('列', '主な列', model.lenses.map(l => l.name)), input('町', '町', { list: 'dl-towns' }), select('状態', '状態', ['案', '決定'])),
+      el('label', { class: 'check' }, el('input', { id: 'f-pillar', type: 'checkbox', checked: f['柱'] === 'はい', onchange: ev => put('柱', ev.target.checked ? 'はい' : '') }), '大筋の柱（色をつける）'),
+      el('h3', { text: '関わる人' }), ppl, el('datalist', { id: 'dl-people' }, [...model.people.keys()].map(n => el('option', { value: n }))), add,
+      el('h3', { text: '本文（◇ で始まる行は案の色になる）' }), area(BODY, '', 'body', 12),
+      el('h3', { text: 'それぞれの目から（その列に出る一行）' }), model.lenses.map(l => area(VIEW + l.name, l.name, '', 1))),
+    el('div', { class: 'actions' }, e.draft ? el('button', { type: 'button', onclick: () => undo(e.path), text: '送っていない直しを捨てる' }) : null, el('button', { type: 'button', onclick: ev => remove(e.path, ev.target), text: 'この出来事を消す' })),
+  ];
+}
+
+async function undo(path) {
+  pending = null; fresh = null;
+  await work.revert(path);
+  editing = false;
+  renderStatus(); renderGrid();
+  if (find(path)) renderSide(); else close();
+}
+
+/** 二度押しで消す（送るまでは main に残っている）。 */
+async function remove(path, b) {
+  if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'もう一度押すと消す'; setTimeout(() => { b.dataset.sure = ''; b.textContent = 'この出来事を消す'; }, 4000); return; }
+  pending = null;
+  if (fresh?.path === path) fresh = null; else await work.edit(path, null);
+  editing = false;
+  renderStatus(); renderGrid(); close();
+}
+
+// ───────── 人を並べる ─────────
+
+function renderPeople() {
+  const q = $('people-q').value.trim();
+  const hit = p => !q || [p.name, p.who, p.lens, ...p.roles.map(r => r.role)].some(s => (s ?? '').includes(q));
+  const ps = [...model.people.values()].filter(hit);
+  const group = (title, list) => list.length ? [el('h3', { text: title }), ...list.map(p => el('label', {}, el('input', { type: 'checkbox', checked: ui.people.includes(p.name), onchange: () => togglePerson(p.name) }), el('span', {}, p.name, el('small', { text: [p.roles.at(-1)?.role, lifespan(p.name)].filter(Boolean).join('　') }))))] : [];
+  $('people-list').replaceChildren(...model.lenses.flatMap(l => group(l.name, ps.filter(p => p.lens === l.name && !p.noble))), ...group('貴族（ゲームの表から）', ps.filter(p => p.noble)));
+}
+
+// ───────── 取ってくる・送る ─────────
+
+async function pull(quiet = false) {
+  if (!settings.token) { openSettings(); return; }
+  const b = $('btn-pull');
+  b.disabled = true;
+  try {
+    await flush();
+    const r = await work.pull(gh(), (d, n) => { b.textContent = `${d}/${n}`; });
+    model = new SagaModel(work.snapshot.files);
+    refresh();
+    if (work.conflicts.length) toast('同じ項目がほかでも直されていた。「食い違い」を開く');
+    else if (!quiet) toast(r.changed ? '新しい中身を取ってきた' : 'main は変わっていない');
+  } catch (e) { if (!quiet) toast(message(e)); }
+  finally { b.disabled = false; b.textContent = '取ってくる'; }
+}
+
+/** 書いている最中の欄は作り直さない（変換の途中の字を消さないため）。 */
+function refresh() { renderStatus(); renderWelcome(); renderChips(); renderGrid(); if (open && !find(open)) { open = null; editing = false; } if (!editing) renderSide(); }
+
+const message = e => e.status === 401 ? 'トークンが切れているか、違っている（設定を見る）' : e.name === 'TypeError' ? 'GitHub につながらない。直しはこの端末に残っている' : e.message || String(e);
+const titleOf = p => { const t = work.text(p) ?? work.snapshot?.files[p]; return t ? parseEvent(t)['表題'] || idOf(p) : idOf(p); };
+
+async function openSend() {
+  await flush();
+  const mark = d => d.base === null ? '足す：' : d.mine === null ? '消す：' : '直す：';
+  $('send-list').replaceChildren(...Object.entries(work.drafts).map(([p, d]) => el('div', { text: mark(d) + titleOf(p) })));
+  $('send-result').replaceChildren();
+  $('send-go').disabled = false;
+  $('dlg-send').showModal();
+}
+
+async function send() {
+  const res = $('send-result'), say = (cls, t) => res.replaceChildren(el('div', { class: cls, text: t }));
+  if (!settings.token) { say('err', '設定でトークンを貼ってから'); return; }
+  if (!navigator.onLine) { say('err', '電波がない。直しはこの端末にしまってあるので、つながってからもう一度'); return; }
+  $('send-go').disabled = true;
+  say('', '送っている…');
+  const names = Object.keys(work.drafts).map(titleOf);
+  try {
+    const r = await work.send(gh(), `大河の年表：${names.slice(0, 3).join('、')}${names.length > 3 ? ` ほか${names.length - 3}件` : ''}`);
+    model = new SagaModel(work.snapshot?.files);
+    refresh();
+    if (r.incomplete) say('err', `表題か年がないので送らなかった：${r.incomplete.map(titleOf).join('、')}`);
+    else if (r.conflicts) { $('dlg-send').close(); openConflicts(); }
+    else { $('send-list').replaceChildren(); say('ok', r.nothing ? '送るものがなかった' : `送った（${r.n}件）。`); }
+  } catch (e) { say('err', message(e)); $('send-go').disabled = false; }
+}
+
+function openConflicts() {
+  $('conflict-list').replaceChildren(...work.conflicts.map(c => {
+    const mine = work.drafts[c.path]?.mine, m = mine ? parseEvent(mine) : null, t = c.theirs ? parseEvent(c.theirs) : null;
+    const side = (title, f) => el('div', { class: 'side' }, el('b', { text: title }), !f ? '（消した）' : c.clash[0] === '*' ? f['表題'] : c.clash.map(k => `${k}：${f[k] ?? ''}`).join('\n'));
+    const act = choice => async ev => { ev.preventDefault(); await flush(); await work.settle(c, choice); editing = false; refresh(); if (work.conflicts.length) openConflicts(); else $('dlg-conflicts').close(); };
+    return el('div', { class: 'conflict' }, el('div', { text: titleOf(c.path) }), side('この端末の直し', m), side('main の今', t),
+      el('div', { class: 'actions' }, el('button', { class: 'primary', onclick: act('mine'), text: 'この端末の直しにする' }), el('button', { onclick: act('theirs'), text: 'main の今にする' })));
+  }));
+  if (!$('dlg-conflicts').open) $('dlg-conflicts').showModal();
+}
+
+function openSettings() { $('s-token').value = settings.token ?? ''; $('dlg-settings').showModal(); }
+async function saveSettings() {
+  settings = { ...settings, ...((await store.get('settings')) ?? {}), token: $('s-token').value.trim() };
+  await store.set('settings', settings);
+  $('dlg-settings').close();
+  renderWelcome();
+  if (settings.token) pull();
+}
+
+let toastTimer;
+function toast(msg) {
+  document.querySelector('.toast')?.remove();
+  const t = el('div', { class: 'toast', role: 'status', text: msg });
+  document.body.append(t);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.remove(), 4000);
+}
+
+start();
