@@ -76,6 +76,23 @@ export function byYear(events) {
 /** その出来事が、その年にかかっているか（終わりのある出来事は、あいだの年も）。 */
 export const covers = (e, y) => { const s = num(e.f['年']); return s !== null && s <= y && (num(e.f['終わり']) ?? s) >= y; };
 
+/** 終わりの年（始まりより後のときだけ。ひと年の出来事なら null）。 */
+export const until = e => { const s = num(e.f['年']), t = num(e.f['終わり']); return s !== null && t !== null && t > s ? t : null; };
+
+/** 期間のある出来事を、同じ列で重ならないように筋へ分ける。返り値：[{ e, from, to, lane }]。 */
+export function spans(events) {
+  const last = [];   // 筋ごとの、いまの終わり
+  return events.filter(e => until(e) !== null).sort(byTime).map(e => {
+    const from = num(e.f['年']), to = until(e);
+    let lane = last.findIndex(t => t < from);
+    if (lane < 0) lane = last.length;
+    last[lane] = to;
+    return { e, from, to, lane };
+  });
+}
+/** その年に空けておく筋の数。 */
+export const lanesAt = (ss, y) => Math.max(0, ...ss.filter(s => s.from <= y && y <= s.to).map(s => s.lane + 1));
+
 /** 一つの欄に出すもの：主な列なら札、ほかの列なら、その目から見えたこと。 */
 export const cell = (es, lens) => [
   ...es.filter(e => e.f['列'] === lens).map(e => ({ e, main: true })),

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseEvent, serializeEvent, merge3, num, people, BODY } from '../js/saga/event.js';
 import { SagaWork, EVENTS, wantedSaga } from '../js/saga/work.js';
-import { SagaModel, byYear, cell } from '../js/saga/model.js';
+import { SagaModel, byYear, cell, lanesAt, spans, until } from '../js/saga/model.js';
 
 const REPO = process.env.GUILD_REPO ?? path.resolve(import.meta.dirname, '../../guild');
 const files = {};
@@ -65,6 +65,13 @@ test('欄：主な列は札、ほかの列は見え方', () => {
   assert.equal(cell(es, 'い')[0].main, true);
   assert.equal(cell(es, 'ろ')[0].text, '見える');
   assert.equal(cell(es, 'は').length, 0);
+});
+test('期間：重なる帯は別の筋、終わった筋は使い回す', () => {
+  const e = (path, 年, 終わり) => ({ path, f: { 年, 終わり } });
+  const ss = spans([e('a', '0', '3'), e('b', '1', '9'), e('c', '4', '6'), e('d', '5'), e('e', '7', '7'), e('f', '8', '2')]);
+  assert.deepEqual(ss.map(s => [s.e.path, s.lane]), [['a', 0], ['b', 1], ['c', 0]]);
+  assert.deepEqual([0, 3, 7, 10].map(y => lanesAt(ss, y)), [1, 2, 2, 0]);
+  assert.equal(until(e('x', '3', '3')), null);
 });
 test('混ぜ：別の項目は両方残り、同じ項目はぶつかる', () => {
   const b = { 年: '1', 町: 'a', [BODY]: 'x' };
