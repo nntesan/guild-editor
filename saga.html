@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2b2620">
+<title>大河の年表</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="saga.css">
+</head>
+<body class="saga">
+<header class="bar">
+  <h1>大河の年表</h1>
+  <span id="status" class="status"></span>
+  <span class="grow"></span>
+  <a href="index.html" class="tolink">表</a>
+  <button id="btn-conflicts" class="warn" hidden></button>
+  <button id="btn-pull" title="main の新しい中身を取ってくる">取ってくる</button>
+  <button id="btn-send" class="primary">送る</button>
+  <button id="btn-settings" class="icon" title="設定">⚙</button>
+</header>
+<div class="tools">
+  <button id="btn-new" class="primary">＋ 出来事</button>
+  <button id="btn-people">人を並べる</button>
+  <select id="jump" aria-label="年へ飛ぶ"></select>
+  <span id="chips" class="lenses"></span>
+</div>
+<main id="main"><div id="grid" tabindex="0" aria-label="年表"></div><section id="side" aria-label="出来事の詳細"></section></main>
+<div id="welcome" class="welcome" hidden></div>
+
+<dialog id="dlg-people"><form method="dialog">
+  <h2>人を並べる</h2>
+  <p class="hint">選んだ人ごとに、関わる出来事の列が左に立つ。何人でも選べる。</p>
+  <input id="people-q" type="search" placeholder="名前・立場で探す" autocomplete="off">
+  <div id="people-list" class="people-list"></div>
+  <menu><button id="people-none" type="button">全員はずす</button><button value="ok" class="primary">閉じる</button></menu>
+</form></dialog>
+
+<dialog id="dlg-send"><form method="dialog">
+  <h2>送る</h2>
+  <div id="send-list" class="send-list"></div>
+  <div id="send-result" class="send-result"></div>
+  <menu><button value="cancel">閉じる</button><button id="send-go" type="button" class="primary">main へ送る</button></menu>
+</form></dialog>
+
+<dialog id="dlg-conflicts"><form method="dialog">
+  <h2>食い違い</h2>
+  <p class="hint">書いているあいだに、同じ項目がほかでも直されていた。どちらにするか選ぶ。</p>
+  <div id="conflict-list"></div>
+  <menu><button value="close">閉じる</button></menu>
+</form></dialog>
+
+<dialog id="dlg-settings"><form method="dialog">
+  <h2>設定</h2>
+  <label>GitHub のトークン<input id="s-token" type="password" autocomplete="off" placeholder="github_pat_…"></label>
+  <p class="hint">表のエディタと同じもの。表のエディタで入れてあれば、ここでは要らない。</p>
+  <menu><button value="cancel">やめる</button><button id="s-save" type="button" class="primary">しまう</button></menu>
+</form></dialog>
+<datalist id="dl-towns"></datalist>
+<script type="module" src="js/saga/app.js"></script>
+</body>
+</html>

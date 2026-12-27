@@ -246,11 +246,11 @@ export class Workspace {
   }
 }
 
-/** main の写しを作る（前の写しと同じ sha のファイルは読み直さない）。 */
-async function fetchSnapshot(gh, prev, progress = () => {}) {
+/** main の写しを作る（前の写しと同じ sha のファイルは読み直さない）。want：読み込むパスか（年表のページが使う）。 */
+export async function fetchSnapshot(gh, prev, progress = () => {}, want = undefined) {
   const head = await gh.head();
   if (prev && !prev.local && prev.head === head) return { ...prev, changed: 0 };
-  const list = await gh.listFiles(head);
+  const list = await gh.listFiles(head, want);
   const old = prev && !prev.local ? prev : { files: {}, shas: {} };
   const files = {}, shas = {};
   let done = 0, changed = 0;

@@ -1,0 +1,80 @@
+/* 大河の年表。色と部品は style.css のものを使う。 */
+.saga { --col: 200px; --yr: 56px; --draft: var(--note); }
+.saga .bar { flex-wrap: wrap; }
+.tools { display: flex; gap: 6px; align-items: center; overflow-x: auto; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); flex: none; }
+.tools > * { flex: none; }
+.tools select { min-height: var(--tap); border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 0 8px; }
+.lenses { display: flex; gap: 6px; }
+.lenses button { border-radius: 22px; font-size: 14px; color: var(--sub); background: transparent; }
+.lenses button[aria-pressed=true] { background: var(--sel); color: var(--ink); border-color: var(--accent); font-weight: 600; }
+.lenses .p { color: var(--ink); border-color: var(--ref); }
+.saga main { flex: 1; display: flex; min-height: 0; }
+#grid { flex: 1; min-width: 0; overflow: auto; overscroll-behavior: contain; }
+#grid table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: max-content; }
+#grid th, #grid td { vertical-align: top; text-align: left; border-bottom: 1px solid var(--line); }
+#grid thead th { position: sticky; top: 0; z-index: 2; background: var(--panel); width: var(--col); padding: 8px; font-size: 14px; line-height: 1.3; }
+#grid thead th.p { color: var(--ref); }
+#grid thead th small { display: block; font-weight: 400; color: var(--sub); font-size: 12px; }
+#grid thead th:first-child { left: 0; z-index: 3; width: var(--yr); }
+#grid tbody th { position: sticky; left: 0; z-index: 1; background: var(--panel); width: var(--yr); padding: 8px 4px; text-align: center; font-size: 17px; border-right: 1px solid var(--line); }
+#grid td { padding: 4px; border-right: 1px dotted var(--line); cursor: copy; }
+#grid tr.gap th { font-size: 13px; font-weight: 400; color: var(--sub); padding: 3px; }
+#grid tr.gap td { height: 26px; padding: 0; }
+#grid .age { font-size: 12px; color: var(--sub); padding: 0 4px 2px; }
+.ev { display: block; width: 100%; min-height: 44px; margin: 0 0 4px; padding: 7px 8px; text-align: left; line-height: 1.4; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.ev small { display: block; font-weight: 400; font-size: 12px; color: var(--sub); }
+.ev.an { border-style: dashed; border-color: var(--draft); }
+.ev.pillar { background: var(--sel); border-color: var(--accent); }
+.ev.see { background: transparent; border-color: transparent; font-weight: 400; font-size: 14px; color: var(--sub); }
+.ev.fixed { background: transparent; font-weight: 400; font-size: 14px; }
+.ev.life { font-size: 13px; color: var(--sub); min-height: 32px; border-color: transparent; }
+.ev.edited::after { content: "未送信"; font-size: 12px; font-weight: 400; color: var(--edited); }
+.ev.on { outline: 3px solid var(--accent); outline-offset: -1px; }
+#side { display: none; width: min(46%, 560px); border-left: 1px solid var(--line); background: var(--bg); overflow: auto; padding: 12px 18px 80px; }
+.open #side { display: block; }
+#side h2 { font-size: 22px; line-height: 1.35; margin: 10px 0 4px; }
+#side h3 { font-size: 14px; color: var(--sub); margin: 20px 0 6px; }
+.sidetop { display: flex; gap: 8px; justify-content: space-between; }
+.meta { font-size: 14px; color: var(--sub); margin: 0; }
+.ppl { display: flex; flex-wrap: wrap; gap: 6px; }
+.ppl button { padding: 4px 10px; text-align: left; line-height: 1.3; }
+.ppl button.sel { background: var(--sel); border-color: var(--accent); }
+.ppl small { display: block; font-size: 13px; color: var(--sub); }
+.who { background: var(--sel); border-radius: 8px; padding: 10px 12px; margin-top: 8px; }
+.who p { margin: 4px 0; }
+.who b { font-size: 17px; }
+.views { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 14px; margin: 0; border-top: 1px solid var(--line); }
+.views dt, .views dd { margin: 0; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+.views dt { color: var(--sub); font-size: 14px; max-width: 9em; }
+.prose { line-height: 1.85; overflow-wrap: anywhere; }
+.prose p { margin: 0 0 .8em; }
+.prose h4 { font-size: 17px; margin: 1.4em 0 .5em; }
+.prose ul { padding-left: 1.3em; margin: 0 0 .8em; }
+.prose li { margin: .3em 0; }
+.prose .d { color: var(--draft); }
+.also button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 9px 0; font-size: 15px; }
+.also small { color: var(--sub); font-size: 13px; }
+.form label { display: block; font-size: 13px; color: var(--sub); margin: 10px 0 0; }
+.form input:not([type=checkbox]), .form select, .form textarea { display: block; width: 100%; margin-top: 3px; padding: 8px 10px; min-height: var(--tap); border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font-size: 16px; }
+.form textarea { line-height: 1.7; resize: vertical; field-sizing: content; }
+.form textarea.body { min-height: 45vh; line-height: 1.85; }
+.form .row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 10px; }
+.form label.check { display: flex; gap: 8px; align-items: center; min-height: var(--tap); color: var(--ink); font-size: 15px; }
+.form label.check input { width: 22px; height: 22px; }
+.saved { font-size: 13px; color: var(--ok); min-height: 1.4em; margin: 8px 0 0; }
+#people-q { width: 100%; min-height: var(--tap); padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.people-list { max-height: 55vh; overflow: auto; }
+.people-list h3 { font-size: 13px; color: var(--sub); margin: 14px 0 4px; }
+.people-list label { display: flex; gap: 10px; align-items: center; margin: 0; padding: 6px 0; min-height: var(--tap); border-bottom: 1px solid var(--line); color: var(--ink); font-size: 16px; }
+.people-list input { width: 22px; height: 22px; flex: none; }
+.people-list small { display: block; color: var(--sub); font-size: 13px; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 8px; z-index: 30; width: max-content; max-width: 90vw; }
+@media (max-width: 760px) {
+  .saga { --col: 156px; --yr: 44px; }
+  .saga .bar h1 { display: block; font-size: 16px; }
+  .saga .bar { gap: 6px; }
+  .saga .bar button { padding: 0 10px; font-size: 14px; }
+  .saga .status { order: 9; flex-basis: 100%; }
+  .saga .status:empty { display: none; }
+  .open #side { position: fixed; inset: 0; width: auto; z-index: 9; border: 0; padding-top: max(12px, env(safe-area-inset-top)); }
+}

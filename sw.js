@@ -1,7 +1,8 @@
 // 画面のファイルをしまい、電波がなくても開けるようにする。版を上げたら VERSION を変える。
-const VERSION = 'guild-editor-24';
+const VERSION = 'guild-editor-25';
 const FILES = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'icon.svg',
-  'js/app.js', 'js/tsv.js', 'js/edits.js', 'js/model.js', 'js/check.js', 'js/sample.js', 'js/github.js', 'js/store.js', 'js/workspace.js', 'js/columns.js', 'js/acts.js', 'js/listview.js', 'js/localfs.js'];
+  'js/app.js', 'js/tsv.js', 'js/edits.js', 'js/model.js', 'js/check.js', 'js/sample.js', 'js/github.js', 'js/store.js', 'js/workspace.js', 'js/columns.js', 'js/acts.js', 'js/listview.js', 'js/localfs.js',
+  'saga.html', 'saga.css', 'js/saga/app.js', 'js/saga/event.js', 'js/saga/model.js', 'js/saga/work.js'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
