@@ -157,6 +157,7 @@ function renderStatus() {
 function renderWelcome() {
   const w = $('welcome');
   w.hidden = !!work.snapshot;
+  document.body.classList.toggle('blank', !w.hidden);   // まだ何もないうちは、空の年表も道具も出さない
   if (w.hidden) return;
   w.replaceChildren(el('h2', { text: '大河の年表' }), el('p', { text: settings.token ? '最初に一度、年表を取ってきます。その後は電波がなくても開けます。' : '表のエディタと同じ GitHub のトークンを、設定に貼ってください。' }),
     el('button', { class: 'primary', onclick: () => settings.token ? pull() : openSettings(), text: settings.token ? '取ってくる' : '設定を開く' }));
