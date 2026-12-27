@@ -2,7 +2,7 @@
 import * as store from '../store.js';
 import { GitHub } from '../github.js';
 import { SagaWork, EVENTS } from './work.js';
-import { SagaModel, byYear, covers, cell, involves, lanesAt, spans, until } from './model.js';
+import { SagaModel, byYear, covers, cell, involves, lanesAt, reorder, sameYear, spans, until } from './model.js';
 import { BODY, VIEW, num, people, parseEvent } from './event.js';
 
 const $ = id => document.getElementById(id);
@@ -86,7 +86,7 @@ function bind() {
   $('people-q').oninput = renderPeople;
   $('people-none').onclick = () => { ui.people = []; saveUi(); renderPeople(); renderChips(); renderGrid(); };
   $('btn-big').onclick = () => { ui.big = !ui.big; saveUi(); renderChips(); renderGrid(); };
-  new ResizeObserver(fitBands).observe($('grid'));
+  new ResizeObserver(() => { alignOrder(); fitBands(); }).observe($('grid'));
   $('jump').onchange = () => { if ($('jump').value !== '') scrollToYear(Number($('jump').value)); $('jump').value = ''; };
   $('grid').addEventListener('scroll', debounce(() => { if (!work.snapshot) return; ui.top = topYear(); saveUi(); }, 300));
   $('grid').addEventListener('click', e => {
@@ -187,7 +187,7 @@ function card(e, main, text) {
   const f = e.f, end = until(e);
   const cls = ['ev', main ? '' : 'see', e.fixed && main ? 'fixed' : '', e.life ? 'life' : '', main && !e.fixed && f['状態'] !== '決定' ? 'an' : '', main && f['柱'] === 'はい' ? 'pillar' : '', main && e.draft ? 'edited' : '', e.path === open ? 'on' : ''];
   const sub = main && !e.life ? [f['季節'], end !== null ? `${f['年']}〜${end}年` : '', !e.fixed && f['状態'] !== '決定' ? '案' : ''].filter(Boolean).join('・') : '';
-  return el('button', { class: cls.filter(Boolean).join(' '), 'data-path': e.path }, main ? f['表題'] || '（表題なし）' : text, sub ? el('small', { text: sub }) : null);
+  return el('button', { class: cls.filter(Boolean).join(' '), 'data-path': e.path, 'data-ord': !e.fixed && num(f['順']) !== null ? f['順'] : null }, main ? f['表題'] || '（表題なし）' : text, sub ? el('small', { text: sub }) : null);
 }
 
 /** 「大きな出来事だけ」のときに残すもの。直している途中のものと開いているものは、いつも見せる。 */
@@ -197,6 +197,39 @@ const shown = e => !ui.big || e.f['柱'] === 'はい' || e.draft || e.path === o
 function band(s) {
   const f = s.e.f, cls = ['band', f['柱'] === 'はい' ? 'pillar' : '', f['状態'] !== '決定' && !s.e.fixed ? 'an' : '', s.e.path === open ? 'on' : ''];
   return el('button', { class: cls.filter(Boolean).join(' '), 'data-path': s.e.path, 'data-to': s.to, style: `--lane:${s.lane}`, title: `${f['表題']}（${s.from}〜${s.to}年）`, tabindex: -1 }, el('span', { text: f['表題'] || '（表題なし）' }));
+}
+/**
+ * 順の決まった出来事を、先に起きたものほど上に出す：同じ出来事は、どの列でも同じ高さにそろえ、
+ * 次の出来事は（別の列でも）少しずつ下げる。
+ */
+const STEP = 20;
+function alignOrder() {
+  const evs = [...$('grid').querySelectorAll('td > .ev')];
+  for (const b of evs) b.style.marginTop = '';
+  const rows = new Map();
+  for (const b of evs) { const tr = b.closest('tr'); if (!rows.has(tr)) rows.set(tr, []); rows.get(tr).push(b); }
+  const out = [];
+  for (const [tr, bs] of rows) {
+    const steps = new Map(), bottom = new Map(), top0 = tr.getBoundingClientRect().top;
+    for (const b of bs) {
+      if (!bottom.has(b.parentElement)) bottom.set(b.parentElement, b.getBoundingClientRect().top - top0);
+      const k = b.dataset.ord ? b.dataset.path : b;
+      if (!steps.has(k)) steps.set(k, []);
+      steps.get(k).push({ b, td: b.parentElement, h: b.offsetHeight, ord: b.dataset.ord });
+    }
+    const first = new Map(bottom);
+    let prev = null;
+    for (const xs of [...steps.values()].sort((p, q) => (p[0].ord ? Number(p[0].ord) : 1e6) - (q[0].ord ? Number(q[0].ord) : 1e6))) {
+      const at = Math.max(...xs.map(x => bottom.get(x.td)), prev !== null && xs[0].ord ? prev + STEP : 0);
+      if (xs[0].ord) prev = at;
+      for (const x of xs) {
+        const base = bottom.get(x.td), start = base === first.get(x.td);
+        if (at > base) out.push([x.b, at - base + (start ? 0 : 4)]);
+        bottom.set(x.td, at + x.h + 4);
+      }
+    }
+  }
+  for (const [b, m] of out) b.style.marginTop = `${m}px`;
 }
 function fitBands() {
   const g = $('grid'), hs = [...g.querySelectorAll('.band')].map(b => [b, g.querySelector(`tr[data-y="${b.dataset.to}"]`), b.closest('tr')]);
@@ -223,6 +256,7 @@ function renderGrid() {
   }
   g.replaceChildren(el('table', {}, el('thead', {}, el('tr', {}, el('th', { text: '年' }),
     ui.people.map(n => el('th', { class: 'p' }, n, el('small', { text: lifespan(n) }))), lens.map(l => el('th', { text: l.name })))), el('tbody', {}, body)));
+  alignOrder();
   fitBands();
   g.scrollLeft = x;
   if (row(keep)) g.scrollTop = row(keep).offsetTop - gapTop;
@@ -259,7 +293,7 @@ function renderSide() {
 function reading(e) {
   const f = e.f, y = num(f['年']), end = num(f['終わり']), ns = people(f);
   const views = model.lenses.filter(l => f[VIEW + l.name]);
-  const same = all().filter(o => o.path !== e.path && covers(o, y));
+  const mine = e.fixed ? [] : sameYear(all(), y), same = all().filter(o => o.path !== e.path && covers(o, y) && !mine.includes(o) && !mine.some(m => m.path === o.path));
   const whoBox = el('div');
   const ppl = el('div', { class: 'ppl' }, ns.map(n => el('button', { 'data-n': n, onclick: () => pick(n) }, n, el('small', { text: model.at(n, y).age }))));
   const pick = n => {
@@ -275,12 +309,29 @@ function reading(e) {
     views.length ? el('h3', { text: 'それぞれの目から' }) : null,
     views.length ? el('dl', { class: 'views' }, views.map(l => [el('dt', { text: l.name }), el('dd', { text: f[VIEW + l.name] })])) : null,
     f[BODY] ? el('h3', { text: '本文' }) : null, f[BODY] ? prose(f[BODY]) : null,
+    mine.length > 1 ? el('h3', { text: 'この年の順（上ほど先に起きる）' }) : null,
+    mine.length > 1 ? el('ol', { class: 'order' }, mine.map((o, i) => el('li', { class: o.path === e.path ? 'on' : null },
+      el('button', { class: 'go', disabled: o.path === e.path, onclick: () => show(o.path) }, o.f['表題'] || '（表題なし）', el('small', { text: o.f['列'] })),
+      el('button', { class: 'mv', 'aria-label': `「${o.f['表題']}」を先にする`, disabled: i === 0, onclick: () => move(o.path, -1), text: '↑' }),
+      el('button', { class: 'mv', 'aria-label': `「${o.f['表題']}」を後にする`, disabled: i === mine.length - 1, onclick: () => move(o.path, 1), text: '↓' })))) : null,
     same.length ? el('h3', { text: '同じ年に、ほかで' }) : null,
     same.length ? el('div', { class: 'also' }, same.map(o => el('button', { onclick: () => show(o.path) }, o.f['表題'], ' ', el('small', { text: o.f['列'] })))) : null,
     e.draft ? el('div', { class: 'actions' }, el('button', { onclick: () => undo(e.path), text: '送っていない直しを捨てる' })) : null,
   ].filter(Boolean);
   if (who && ns.includes(who)) { const n = who; who = null; pick(n); } else who = null;
   return out;
+}
+
+let moving = Promise.resolve();   // 続けて押しても、一つずつ順に直す
+function move(path, d) {
+  moving = moving.then(async () => {
+    const y = num(find(path)?.f['年']);
+    for (const x of reorder(sameYear(all(), y), path, d)) await work.edit(x.e.path, { ...x.e.f, 順: x.順 });
+    const s = $('side').scrollTop;
+    renderStatus(); renderGrid(); renderSide();
+    $('side').scrollTop = s;
+  });
+  return moving;
 }
 
 function whoCard(n, y) {
@@ -356,7 +407,7 @@ function form(e) {
     el('p', { class: 'saved', role: 'status' }),
     el('div', { class: 'form' },
       input('表題', '表題'),
-      el('div', { class: 'row' }, input('年', '年', { type: 'number', oninput: ev => { put('年', ev.target.value.trim()); drawPeople(); } }), input('終わり', '終わりの年', { type: 'number' }), select('季節', '季節', ['', '春', '夏', '秋', '冬'])),
+      el('div', { class: 'row' }, input('年', '年', { type: 'number', oninput: ev => { f['順'] = ''; put('年', ev.target.value.trim()); drawPeople(); } }), input('終わり', '終わりの年', { type: 'number' }), select('季節', '季節', ['', '春', '夏', '秋', '冬'])),
       el('div', { class: 'row' }, select('列', '主な列', model.lenses.map(l => l.name)), input('町', '町', { list: 'dl-towns' }), select('状態', '状態', ['案', '決定'])),
       el('label', { class: 'check' }, el('input', { id: 'f-pillar', type: 'checkbox', checked: f['柱'] === 'はい', onchange: ev => put('柱', ev.target.checked ? 'はい' : '') }), '大筋の柱（色をつける）'),
       el('h3', { text: '関わる人' }), ppl, el('datalist', { id: 'dl-people' }, [...model.people.keys()].map(n => el('option', { value: n }))), add,
