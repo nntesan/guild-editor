@@ -64,7 +64,9 @@ export class SagaModel {
 }
 
 const month = f => num(f['月']) ?? SEASON[f['季節']] ?? 0;
-export const byTime = (a, b) => num(a.f['年']) - num(b.f['年']) || month(a.f) - month(b.f) || (a.life ? 1 : 0) - (b.life ? 1 : 0) || (a.path < b.path ? -1 : 1);
+/** 同じ年の中：順の決まったもの → まだ順のない自分たちの出来事 → 貴族の表から。混ざると前後が決まらないので、組で分ける。 */
+const group = e => (e.fixed ? 2 : num(e.f['順']) !== null ? 0 : 1);
+export const byTime = (a, b) => num(a.f['年']) - num(b.f['年']) || group(a) - group(b) || (num(a.f['順']) ?? 0) - (num(b.f['順']) ?? 0) || month(a.f) - month(b.f) || (a.life ? 1 : 0) - (b.life ? 1 : 0) || (a.path < b.path ? -1 : 1);
 
 /** 年 → その年に始まる出来事（年のないものは入れない）。 */
 export function byYear(events) {
@@ -95,7 +97,17 @@ export const lanesAt = (ss, y) => Math.max(0, ...ss.filter(s => s.from <= y && y
 
 /** 一つの欄に出すもの：主な列なら札、ほかの列なら、その目から見えたこと。 */
 export const cell = (es, lens) => [
-  ...es.filter(e => e.f['列'] === lens).map(e => ({ e, main: true })),
-  ...es.filter(e => e.f['列'] !== lens && e.f[VIEW + lens]).map(e => ({ e, main: false, text: e.f[VIEW + lens] })),
+  ...es.filter(e => e.f['列'] === lens || e.f[VIEW + lens]).map(e => (e.f['列'] === lens ? { e, main: true } : { e, main: false, text: e.f[VIEW + lens] })),
 ];
+
+/** 同じ年に始まる、順を動かせる出来事（いまの順で）。 */
+export const sameYear = (events, y) => events.filter(e => !e.fixed && num(e.f['年']) === y).sort(byTime);
+/** path の出来事を d だけ動かした後の、順を書き直す出来事：[{ e, 順 }]（変わるものだけ）。 */
+export function reorder(list, path, d) {
+  const i = list.findIndex(e => e.path === path), j = i + d;
+  if (i < 0 || j < 0 || j >= list.length) return [];
+  const l = [...list];
+  l.splice(j, 0, ...l.splice(i, 1));
+  return l.map((e, k) => ({ e, 順: String(k + 1) })).filter(x => (x.e.f['順'] ?? '') !== x.順);
+}
 export const involves = (e, name) => people(e.f).includes(name);

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseEvent, serializeEvent, merge3, num, people, BODY } from '../js/saga/event.js';
 import { SagaWork, EVENTS, wantedSaga } from '../js/saga/work.js';
-import { SagaModel, byYear, cell, lanesAt, spans, until } from '../js/saga/model.js';
+import { SagaModel, byYear, cell, lanesAt, reorder, sameYear, spans, until } from '../js/saga/model.js';
 
 const REPO = process.env.GUILD_REPO ?? path.resolve(import.meta.dirname, '../../guild');
 const files = {};
@@ -72,6 +72,15 @@ test('期間：重なる帯は別の筋、終わった筋は使い回す', () =>
   assert.deepEqual(ss.map(s => [s.e.path, s.lane]), [['a', 0], ['b', 1], ['c', 0]]);
   assert.deepEqual([0, 3, 7, 10].map(y => lanesAt(ss, y)), [1, 2, 2, 0]);
   assert.equal(until(e('x', '3', '3')), null);
+});
+test('同じ年の順：順のあるもの、ないもの、貴族。入れ替えは変わるものだけ直す', () => {
+  const e = (path, 順, x = {}) => ({ path, f: { 年: '5', 順 }, ...x });
+  const l = [e('n', undefined, { fixed: true }), e('a'), e('c', '1'), e('b', '2')];
+  assert.deepEqual(byYear(l).get(5).map(x => x.path), ['c', 'b', 'a', 'n']);
+  const s = sameYear(l, 5);
+  assert.deepEqual(s.map(x => x.path), ['c', 'b', 'a']);
+  assert.deepEqual(reorder(s, 'a', -1).map(x => [x.e.path, x.順]), [['a', '2'], ['b', '3']]);
+  assert.deepEqual(reorder(s, 'c', -1), []);
 });
 test('混ぜ：別の項目は両方残り、同じ項目はぶつかる', () => {
   const b = { 年: '1', 町: 'a', [BODY]: 'x' };

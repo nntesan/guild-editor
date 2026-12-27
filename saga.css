@@ -61,6 +61,13 @@
 .prose li { margin: .3em 0; }
 .prose .d { color: var(--draft); }
 .also button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 9px 0; font-size: 15px; }
+.order { list-style: none; margin: 0; padding: 0; }
+.order li { display: flex; align-items: stretch; gap: 4px; border-bottom: 1px solid var(--line); }
+.order li.on { background: var(--sel); }
+.order .go { flex: 1; min-width: 0; text-align: left; border: 0; border-radius: 0; background: transparent; padding: 8px 6px; font-size: 15px; line-height: 1.35; opacity: 1; }
+.order .on .go { font-weight: 600; }
+.order .go small { display: block; font-weight: 400; color: var(--sub); font-size: 13px; }
+.order .mv { flex: none; width: var(--tap); padding: 0; margin: 3px 0; }
 .also small { color: var(--sub); font-size: 13px; }
 .form label { display: block; font-size: 13px; color: var(--sub); margin: 10px 0 0; }
 .form input:not([type=checkbox]), .form select, .form textarea { display: block; width: 100%; margin-top: 3px; padding: 8px 10px; min-height: var(--tap); border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font-size: 16px; }
