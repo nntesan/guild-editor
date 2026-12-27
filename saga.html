@@ -36,8 +36,10 @@
   <p class="hint">選んだ人ごとに、関わる出来事の列が左に立つ。何人でも選べる。</p>
   <input id="people-q" type="search" placeholder="名前・立場で探す" autocomplete="off">
   <div id="people-list" class="people-list"></div>
-  <menu><button id="people-none" type="button">全員はずす</button><button value="ok" class="primary">閉じる</button></menu>
+  <menu><button id="people-new" type="button">＋ 新しい人</button><button id="people-none" type="button">全員はずす</button><button value="ok" class="primary">閉じる</button></menu>
 </form></dialog>
+
+<dialog id="dlg-person"><form method="dialog" id="person"></form></dialog>
 
 <dialog id="dlg-send"><form method="dialog">
   <h2>送る</h2>

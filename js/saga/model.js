@@ -2,6 +2,7 @@
 import { parseTsv, rows, cellsByName } from '../tsv.js';
 import { lensesOf, num, people, VIEW } from './event.js';
 import { DIR } from './work.js';
+import { parseRoles } from './people.js';
 
 export const NOBLE = '王家と貴族';
 const SEASON = { 春: 3, 夏: 6, 秋: 9, 冬: 12 };
@@ -17,7 +18,7 @@ export class SagaModel {
     this.people = new Map();
     for (const r of table(f[DIR + 'people.tsv'])) {
       this.people.set(r['名'], { name: r['名'], born: num(r['生']), died: num(r['没']), lens: r['列'], who: r['どんな人'], note: r['添え書き'],
-        roles: (r['立場'] ?? '').split('/').map(s => /^\s*(-?\d+):(.*)$/.exec(s)).filter(Boolean).map(m => ({ from: Number(m[1]), role: m[2].trim() })) });
+        roles: parseRoles(r['立場']) });
     }
     const nm = k => names.get(`named.${k}.name`) || k;
     const house = k => names.get(`houses.${k}.name`) || k;

@@ -3,6 +3,7 @@ import * as store from '../store.js';
 import { GitHub } from '../github.js';
 import { SagaWork, EVENTS } from './work.js';
 import { SagaModel, byYear, covers, cell, involves, lanesAt, reorder, sameYear, spans, until } from './model.js';
+import { WHO, formatRoles, parseRoles } from './people.js';
 import { BODY, VIEW, lensesOf, list, num, people, parseEvent } from './event.js';
 
 const $ = id => document.getElementById(id);
@@ -39,7 +40,7 @@ async function start() {
   settings = { repo: 'nntesan/guild', branch: 'main', ...((await store.get('settings')) ?? {}) };
   ui = { ...ui, ...((await store.get('saga.ui')) ?? {}) };
   await work.load();
-  model = new SagaModel(work.snapshot?.files);
+  model = new SagaModel(work.files());
   bind();
   readHash();
   render();
@@ -85,6 +86,7 @@ function bind() {
   $('btn-people').onclick = () => { $('people-q').value = ''; renderPeople(); $('dlg-people').showModal(); };
   $('people-q').oninput = renderPeople;
   $('people-none').onclick = () => { ui.people = []; saveUi(); renderPeople(); renderChips(); renderGrid(); };
+  $('people-new').onclick = () => editPerson('', topYear());
   $('btn-big').onclick = () => { ui.big = !ui.big; saveUi(); renderChips(); renderGrid(); };
   new ResizeObserver(() => { alignOrder(); fitBands(); }).observe($('grid'));
   $('jump').onchange = () => { if ($('jump').value !== '') scrollToYear(Number($('jump').value)); $('jump').value = ''; };
@@ -341,6 +343,7 @@ function whoCard(n, y) {
   return el('div', { class: 'who' }, el('b', { text: n }), `　${y}年に ${a.age}${p?.note ? `（${p.note}）` : ''}`,
     el('p', { text: a.role }), p?.who ? el('p', { text: p.who }) : null,
     el('button', { onclick: ev => { togglePerson(n); ev.target.textContent = ui.people.includes(n) ? '列からはずす' : '列に並べる'; }, text: on ? '列からはずす' : '列に並べる' }),
+    p?.noble ? null : el('button', { onclick: () => editPerson(n, y), text: p ? 'この人を直す' : '人の表に足す' }),
     el('div', { class: 'also' }, list.map(e => el('button', { onclick: () => { who = n; const keep = n; show(e.path); who = keep; }, disabled: e.path === open }, `${e.f['年']}年　${e.f['表題']}`))));
 }
 
@@ -482,6 +485,70 @@ function renderPeople() {
   $('people-list').replaceChildren(...peopleGroups($('people-q').value.trim(), n => ui.people.includes(n), togglePerson, p => [p.roles.at(-1)?.role, lifespan(p.name)].filter(Boolean).join('　')));
 }
 
+// ───────── 人を直す・足す ─────────
+
+/** 人の表の一行を直す。name が空なら新しい人。y＝いま見ている年（そのとき何歳かを添える）。 */
+function editPerson(name, y) {
+  const key = WHO + name, has = name && work.text(key) !== null;
+  const f = { ...(has ? parseEvent(work.text(key)) : { 名: name, 列: model.lenses[0]?.name ?? '' }) };
+  const field = (k, label, attrs = {}) => el('label', {}, label, el('input', { id: 'p-' + k, value: f[k] ?? '', autocomplete: 'off', oninput: ev => { f[k] = ev.target.value.trim(); age(); }, ...attrs }));
+  const hint = el('p', { class: 'hint', role: 'status' }), err = el('p', { class: 'err', role: 'alert' });
+  const age = () => {
+    const b = num(f['生']), d = num(f['没']);
+    hint.textContent = b === null ? '主人公が始める日を0年とした年。始まる前に生まれた人は、-12 のように負の数で書く。空なら未定。'
+      : [y >= b && (d === null || y <= d) ? `${y}年に${y - b}歳` : '', b < 0 && y !== 0 ? `0年に${-b}歳` : '', d !== null ? (d < b ? '没年が生まれ年より前になっている' : `${d}年に${d - b}歳で死ぬ`) : ''].filter(Boolean).join('　') || `${b}年に生まれる`;
+  };
+  age();
+  const roles = parseRoles(f['立場']).map(r => ({ from: String(r.from), role: r.role })), box = el('div', { class: 'roles' });
+  const drawRoles = () => box.replaceChildren(...roles.map((r, i) => el('div', { class: 'role' },
+    el('input', { type: 'number', 'aria-label': '何年から', value: r.from, oninput: ev => { r.from = ev.target.value; } }), el('span', { text: '年から' }),
+    el('input', { 'aria-label': '立場', value: r.role, autocomplete: 'off', oninput: ev => { r.role = ev.target.value.trim(); } }),
+    el('button', { type: 'button', 'aria-label': 'この立場を消す', onclick: () => { roles.splice(i, 1); drawRoles(); }, text: '×' }))));
+  drawRoles();
+  const lens = el('select', { id: 'p-lens', onchange: ev => { f['列'] = ev.target.value; } }, [...new Set([...model.lenses.map(l => l.name), f['列'] ?? ''])].map(l => el('option', { value: l, text: l || '—' })));
+  lens.value = f['列'] ?? '';
+  const save = async () => {
+    const to = (f['名'] ?? '').trim();
+    err.textContent = !to ? '名前がない' : /[,、，:]/.test(to) || to.startsWith('#') ? '名前に「、」「,」「:」は使えない' : to !== name && model.people.has(to) ? `「${to}」は、もう人の表にいる` : roles.some(r => r.role && !/^-?\d+$/.test(r.from)) ? '立場の「何年から」が空いている' : '';
+    if (err.textContent) return;
+    f['名'] = to;
+    f['立場'] = formatRoles(roles.map(r => ({ from: Number(r.from), role: r.role })));
+    await flush();
+    if (has && to !== name) await rename(name, to);
+    await work.edit(WHO + to, f);
+    dlg.close();
+    afterPerson();
+  };
+  const revert = work.drafts[key] && work.drafts[key].base !== null;   // main にいる人の直しだけ、ここで捨てられる
+  const dlg = $('dlg-person');
+  $('person').onsubmit = ev => { ev.preventDefault(); };
+  $('person').replaceChildren(el('h2', { text: has ? `${name}を直す` : '人を足す' }),
+    field('名', has ? '名前（変えると、出来事の「関わる人」も合わせて変わる。本文の字は変わらない）' : '名前'),
+    el('div', { class: 'two' }, field('生', '生まれ年', { type: 'number' }), field('没', '没年', { type: 'number' })), hint,
+    el('label', {}, 'よく出る列', lens),
+    el('h3', { text: '立場（その年からの姿）' }), box, el('button', { type: 'button', onclick: () => { roles.push({ from: String(y), role: '' }); drawRoles(); box.lastChild.querySelectorAll('input')[1].focus(); }, text: '＋ 立場を足す' }),
+    field('どんな人', '人となり'), field('添え書き', '添え書き（年齢の横に出す一言）'), err,
+    el('menu', {}, revert ? el('button', { type: 'button', onclick: async () => { await work.revert(key); dlg.close(); afterPerson(); }, text: '送っていない直しを捨てる' }) : null,
+      el('button', { type: 'button', onclick: () => dlg.close(), text: 'やめる' }), el('button', { id: 'p-save', type: 'button', class: 'primary', onclick: save, text: 'しまう' })));
+  dlg.showModal();
+}
+
+/** 名前を変える：出来事の「関わる人」と、並べている列も合わせて変える。 */
+async function rename(from, to) {
+  for (const e of work.events()) if (involves(e, from)) await work.edit(e.path, { ...e.f, 人: people(e.f).map(n => (n === from ? to : n)).join(', ') });
+  await work.edit(WHO + from, null);
+  ui.people = ui.people.map(n => (n === from ? to : n));
+  if (who === from) who = to;
+  saveUi();
+}
+
+function afterPerson() {
+  model = new SagaModel(work.files());
+  if ($('dlg-people').open) renderPeople();
+  refresh();
+  toast('この端末にしまった（「送る」で main へ）');
+}
+
 // ───────── 取ってくる・送る ─────────
 
 async function pull(quiet = false) {
@@ -491,7 +558,7 @@ async function pull(quiet = false) {
   try {
     await flush();
     const r = await work.pull(gh(), (d, n) => { b.textContent = `${d}/${n}`; });
-    model = new SagaModel(work.snapshot.files);
+    model = new SagaModel(work.files());
     refresh();
     if (work.conflicts.length) toast('同じ項目がほかでも直されていた。「食い違い」を開く');
     else if (!quiet) toast(r.changed ? '新しい中身を取ってきた' : 'main は変わっていない');
@@ -503,7 +570,7 @@ async function pull(quiet = false) {
 function refresh() { renderStatus(); renderWelcome(); renderChips(); renderGrid(); if (open && !find(open)) { open = null; editing = false; } if (!editing) renderSide(); }
 
 const message = e => e.status === 401 ? 'トークンが切れているか、違っている（設定を見る）' : e.name === 'TypeError' ? 'GitHub につながらない。直しはこの端末に残っている' : e.message || String(e);
-const titleOf = p => { const t = work.text(p) ?? work.snapshot?.files[p]; return t ? parseEvent(t)['表題'] || idOf(p) : idOf(p); };
+const titleOf = p => { if (p.startsWith(WHO)) return `人の表の「${p.slice(WHO.length)}」`; const t = work.text(p) ?? work.snapshot?.files[p]; return t ? parseEvent(t)['表題'] || idOf(p) : idOf(p); };
 
 async function openSend() {
   await flush();
@@ -523,7 +590,7 @@ async function send() {
   const names = Object.keys(work.drafts).map(titleOf);
   try {
     const r = await work.send(gh(), `大河の年表：${names.slice(0, 3).join('、')}${names.length > 3 ? ` ほか${names.length - 3}件` : ''}`);
-    model = new SagaModel(work.snapshot?.files);
+    model = new SagaModel(work.files());
     refresh();
     if (r.incomplete) say('err', `表題か年がないので送らなかった：${r.incomplete.map(titleOf).join('、')}`);
     else if (r.conflicts) { $('dlg-send').close(); openConflicts(); }
@@ -534,8 +601,8 @@ async function send() {
 function openConflicts() {
   $('conflict-list').replaceChildren(...work.conflicts.map(c => {
     const mine = work.drafts[c.path]?.mine, m = mine ? parseEvent(mine) : null, t = c.theirs ? parseEvent(c.theirs) : null;
-    const side = (title, f) => el('div', { class: 'side' }, el('b', { text: title }), !f ? '（消した）' : c.clash[0] === '*' ? f['表題'] : c.clash.map(k => `${k}：${f[k] ?? ''}`).join('\n'));
-    const act = choice => async ev => { ev.preventDefault(); await flush(); await work.settle(c, choice); editing = false; refresh(); if (work.conflicts.length) openConflicts(); else $('dlg-conflicts').close(); };
+    const side = (title, f) => el('div', { class: 'side' }, el('b', { text: title }), !f ? '（消した）' : c.clash[0] === '*' ? f['表題'] ?? f['名'] : c.clash.map(k => `${k}：${f[k] ?? ''}`).join('\n'));
+    const act = choice => async ev => { ev.preventDefault(); await flush(); await work.settle(c, choice); model = new SagaModel(work.files()); editing = false; refresh(); if (work.conflicts.length) openConflicts(); else $('dlg-conflicts').close(); };
     return el('div', { class: 'conflict' }, el('div', { text: titleOf(c.path) }), side('この端末の直し', m), side('main の今', t),
       el('div', { class: 'actions' }, el('button', { class: 'primary', onclick: act('mine'), text: 'この端末の直しにする' }), el('button', { onclick: act('theirs'), text: 'main の今にする' })));
   }));

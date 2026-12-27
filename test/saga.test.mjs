@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseEvent, serializeEvent, merge3, lensesOf, list, num, people, BODY } from '../js/saga/event.js';
-import { SagaWork, EVENTS, wantedSaga } from '../js/saga/work.js';
+import { WHO, applyPeople, formatRoles, parseRoles, personText } from '../js/saga/people.js';
+import { SagaWork, EVENTS, PEOPLE, wantedSaga } from '../js/saga/work.js';
 import { SagaModel, byYear, cell, lanesAt, reorder, sameYear, spans, until } from '../js/saga/model.js';
 
 const REPO = process.env.GUILD_REPO ?? path.resolve(import.meta.dirname, '../../guild');
@@ -153,4 +154,39 @@ test('下書きは、開き直しても残る', async () => {
   const w2 = new SagaWork(w.store);
   await w2.load();
   assert.equal(parseEvent(w2.text(P))['町'], 'x');
+});
+
+test('人の表：直さなければ一字も変わらず、直した人の行だけが変わる', () => {
+  const t = files[PEOPLE], names = t.split('\n').filter(l => l && !l.startsWith('#')).slice(1).map(l => l.split('\t'));
+  assert.ok(names.length);
+  assert.equal(applyPeople(t, names.map(c => [c[0], parseEvent(personText(t, c[0]))])), t);
+  for (const c of names) assert.equal(formatRoles(parseRoles(c[4])), c[4]);
+  const n = names[3][0], out = applyPeople(t, [[n, { ...parseEvent(personText(t, n)), 生: '-99' }]]).split('\n');
+  assert.equal(out.filter((l, i) => l !== t.split('\n')[i]).length, 1);
+});
+test('人を直す・足す・消すを、出来事と一緒に送る', async () => {
+  const T = '# 注\n名\t生\t没\t列\t立場\tどんな人\t添え書き\n甲\t\t9\tい\t0:子\t\t\n乙\t1\t\tろ\t\t\t\n';
+  const { gh, w } = await setup({ [PEOPLE]: T });
+  const k = n => WHO + n;
+  await w.edit(k('甲'), { ...parseEvent(w.text(k('甲'))), 生: '-3' });
+  assert.equal(new SagaModel(w.files()).people.get('甲').born, -3);
+  await w.edit(k('甲'), { ...parseEvent(w.text(k('甲'))), 生: '' });
+  assert.equal(w.count, 0);
+  await w.edit(k('甲'), { ...parseEvent(w.text(k('甲'))), 生: '-3' });
+  await w.edit(k('丙'), { 名: '丙', 列: 'い', 生: '5' });
+  await w.edit(k('乙'), null);
+  await w.edit(P, { ...parseEvent(ev()), 町: 'x' });
+  assert.equal(w.events().length, 1);
+  gh.hook = () => gh.put(PEOPLE, T.replace('0:子', '0:親'));   // 送る間に、同じ人の別の項目が直された
+  assert.equal((await w.send(gh, 'm')).n, 4);
+  assert.equal(gh.files[PEOPLE], '# 注\n名\t生\t没\t列\t立場\tどんな人\t添え書き\n甲\t-3\t9\tい\t0:親\t\t\n丙\t5\t\tい\n');
+  assert.match(gh.files[P], /町: x/);
+  assert.equal(w.count, 0);
+  await w.edit(k('甲'), { ...parseEvent(w.text(k('甲'))), 生: '-4' });
+  gh.put(PEOPLE, gh.files[PEOPLE].replace('-3', '-5'));
+  const r = await w.send(gh, 'm');
+  assert.deepEqual(r.conflicts[0].clash, ['生']);
+  await w.settle(r.conflicts[0], 'mine');
+  await w.send(gh, 'm');
+  assert.match(gh.files[PEOPLE], /甲\t-4\t9/);
 });
