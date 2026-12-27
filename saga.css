@@ -79,6 +79,9 @@
 .saved { font-size: 13px; color: var(--ok); min-height: 1.4em; margin: 8px 0 0; }
 #people-q { width: 100%; min-height: var(--tap); padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .people-list { max-height: 55vh; overflow: auto; }
+.pick { margin-top: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 0 10px 8px; }
+.pick .people-list { max-height: 42vh; overscroll-behavior: contain; margin-bottom: 8px; }
+.pick .people-list h3 { position: sticky; top: 0; background: var(--panel); padding: 8px 0 4px; margin: 0; }
 .people-list h3 { font-size: 13px; color: var(--sub); margin: 14px 0 4px; }
 .people-list label { display: flex; gap: 10px; align-items: center; margin: 0; padding: 6px 0; min-height: var(--tap); border-bottom: 1px solid var(--line); color: var(--ink); font-size: 16px; }
 .people-list input { width: 22px; height: 22px; flex: none; }

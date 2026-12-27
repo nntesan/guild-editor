@@ -395,22 +395,32 @@ function form(e) {
   const select = (k, label, opts) => { const v = f[k] ?? ''; const s = el('select', { id: 'f-' + k, onchange: ev => put(k, ev.target.value) }, (opts.includes(v) ? opts : [v, ...opts]).map(o => el('option', { value: o, text: o || '—' }))); s.value = v; return el('label', {}, label, s); };
   const area = (k, label, cls, rows) => el('label', {}, label, el('textarea', { id: 'f-' + k, class: cls, rows, value: f[k] ?? '', oninput: ev => put(k, ev.target.value) }));
   const ppl = el('div', { class: 'ppl' });
-  const drawPeople = () => ppl.replaceChildren(...people(f).map(n => el('button', { type: 'button', title: 'はずす', onclick: () => { put('人', people(f).filter(x => x !== n).join(', ')); drawPeople(); } }, `${n} ×`, el('small', { text: model.at(n, num(f['年']) ?? 0).age || '表にまだない' }))));
-  const add = el('input', { id: 'f-add', list: 'dl-people', placeholder: '名前を入れて Enter', autocomplete: 'off', enterkeyhint: 'done' });
-  const addNow = () => { const n = add.value.trim(); if (!n) return; if (!people(f).includes(n)) put('人', [...people(f), n].join(', ')); add.value = ''; drawPeople(); };
+  const drawPeople = () => { ppl.replaceChildren(...people(f).map(n => el('button', { type: 'button', title: 'はずす', onclick: () => { put('人', people(f).filter(x => x !== n).join(', ')); drawPeople(); } }, `${n} ×`, el('small', { text: model.at(n, num(f['年']) ?? 0).age || '表にまだない' })))); if (!box.hidden) drawList(); };
+  const add = el('input', { id: 'f-add', placeholder: '押すと候補が出る。名前や立場で絞れる', autocomplete: 'off', enterkeyhint: 'done' });
+  // 途中までの名前でも、一人に決まればその人を足す
+  const addNow = () => { const q = add.value.trim(); if (!q) return; const near = [...model.people.keys()].filter(x => x.includes(q)), n = !model.people.has(q) && near.length === 1 ? near[0] : q; if (!people(f).includes(n)) put('人', [...people(f), n].join(', ')); add.value = ''; drawPeople(); };
   add.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); addNow(); } });
-  add.addEventListener('change', addNow);
+  // 候補は「人を並べる」と同じく、立場ごとに分けて出す（欄に触れると開き、打った字で絞る）
+  const list = el('div', { class: 'people-list' }), box = el('div', { class: 'pick', hidden: true }, list, el('button', { type: 'button', onclick: () => { box.hidden = true; }, text: '候補を閉じる' }));
+  const drawList = () => {
+    const y = num(f['年']) ?? 0, top = list.scrollTop, on = new Set(people(f));
+    const gs = peopleGroups(add.value.trim(), n => on.has(n), n => { put('人', (on.has(n) ? people(f).filter(x => x !== n) : [...people(f), n]).join(', ')); drawPeople(); }, p => { const a = model.at(p.name, y); return [a.age, a.role].filter(Boolean).join('　'); });
+    list.replaceChildren(...(gs.length ? gs : [el('p', { class: 'hint', text: '人の表にない名前。Enter でそのまま足せる。' })]));
+    list.scrollTop = top;
+  };
+  add.addEventListener('focus', () => { if (box.hidden) { box.hidden = false; drawList(); } });
+  add.addEventListener('input', () => { box.hidden = false; list.scrollTop = 0; drawList(); });
   drawPeople();
   $('dl-towns').replaceChildren(...[...new Set(work.events().map(x => x.f['町']).filter(Boolean))].map(t => el('option', { value: t })));
   return [
-    el('div', { class: 'sidetop' }, el('button', { onclick: close, text: '年表へ戻る' }), el('button', { class: 'primary', onclick: async () => { addNow(); await flush(); editing = false; if (!find(open)) { close(); return; } renderSide(); }, text: '書き終える' })),
+    el('div', { class: 'sidetop' }, el('button', { onclick: close, text: '年表へ戻る' }), el('button', { class: 'primary', onclick: async () => { if (model.people.has(add.value.trim())) addNow(); await flush(); editing = false; if (!find(open)) { close(); return; } renderSide(); }, text: '書き終える' })),
     el('p', { class: 'saved', role: 'status' }),
     el('div', { class: 'form' },
       input('表題', '表題'),
       el('div', { class: 'row' }, input('年', '年', { type: 'number', oninput: ev => { f['順'] = ''; put('年', ev.target.value.trim()); drawPeople(); } }), input('終わり', '終わりの年', { type: 'number' }), select('季節', '季節', ['', '春', '夏', '秋', '冬'])),
       el('div', { class: 'row' }, select('列', '主な列', model.lenses.map(l => l.name)), input('町', '町', { list: 'dl-towns' }), select('状態', '状態', ['案', '決定'])),
       el('label', { class: 'check' }, el('input', { id: 'f-pillar', type: 'checkbox', checked: f['柱'] === 'はい', onchange: ev => put('柱', ev.target.checked ? 'はい' : '') }), '大筋の柱（色をつける）'),
-      el('h3', { text: '関わる人' }), ppl, el('datalist', { id: 'dl-people' }, [...model.people.keys()].map(n => el('option', { value: n }))), add,
+      el('h3', { text: '関わる人' }), ppl, add, box,
       el('h3', { text: '本文（◇ で始まる行は案の色になる）' }), area(BODY, '', 'body', 12),
       el('h3', { text: 'それぞれの目から（その列に出る一行）' }), model.lenses.map(l => area(VIEW + l.name, l.name, '', 1))),
     el('div', { class: 'actions' }, e.draft ? el('button', { type: 'button', onclick: () => undo(e.path), text: '送っていない直しを捨てる' }) : null, el('button', { type: 'button', onclick: ev => remove(e.path, ev.target), text: 'この出来事を消す' })),
@@ -436,12 +446,16 @@ async function remove(path, b) {
 
 // ───────── 人を並べる ─────────
 
-function renderPeople() {
-  const q = $('people-q').value.trim();
+/** 人の一覧を、立場（列）ごとに分けて。貴族は最後。sub＝名前の下に出す一言。 */
+function peopleGroups(q, isOn, toggle, sub) {
   const hit = p => !q || [p.name, p.who, p.lens, ...p.roles.map(r => r.role)].some(s => (s ?? '').includes(q));
   const ps = [...model.people.values()].filter(hit);
-  const group = (title, list) => list.length ? [el('h3', { text: title }), ...list.map(p => el('label', {}, el('input', { type: 'checkbox', checked: ui.people.includes(p.name), onchange: () => togglePerson(p.name) }), el('span', {}, p.name, el('small', { text: [p.roles.at(-1)?.role, lifespan(p.name)].filter(Boolean).join('　') }))))] : [];
-  $('people-list').replaceChildren(...model.lenses.flatMap(l => group(l.name, ps.filter(p => p.lens === l.name && !p.noble))), ...group('貴族（ゲームの表から）', ps.filter(p => p.noble)));
+  const group = (title, list) => list.length ? [el('h3', { text: title }), ...list.map(p => el('label', {}, el('input', { type: 'checkbox', checked: isOn(p.name), onchange: () => toggle(p.name) }), el('span', {}, p.name, el('small', { text: sub(p) }))))] : [];
+  return [...model.lenses.flatMap(l => group(l.name, ps.filter(p => p.lens === l.name && !p.noble))), ...group('貴族（ゲームの表から）', ps.filter(p => p.noble))];
+}
+
+function renderPeople() {
+  $('people-list').replaceChildren(...peopleGroups($('people-q').value.trim(), n => ui.people.includes(n), togglePerson, p => [p.roles.at(-1)?.role, lifespan(p.name)].filter(Boolean).join('　')));
 }
 
 // ───────── 取ってくる・送る ─────────
