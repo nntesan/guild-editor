@@ -78,3 +78,7 @@
   .saga .status:empty { display: none; }
   .open #side { position: fixed; inset: 0; width: auto; z-index: 9; border: 0; padding-top: max(12px, env(safe-area-inset-top)); }
 }
+
+/* まだ取ってきていないとき：案内だけを出す */
+.saga .welcome { position: static; flex: 1; }
+.saga.blank main, .saga.blank .tools, .saga.blank #btn-pull, .saga.blank #btn-send { display: none; }
