@@ -2,7 +2,7 @@
 import * as store from '../store.js';
 import { GitHub } from '../github.js';
 import { SagaWork, EVENTS } from './work.js';
-import { SagaModel, byYear, covers, cell, involves } from './model.js';
+import { SagaModel, byYear, covers, cell, involves, lanesAt, spans, until } from './model.js';
 import { BODY, VIEW, num, people, parseEvent } from './event.js';
 
 const $ = id => document.getElementById(id);
@@ -24,7 +24,7 @@ const FIRST = 0, LAST = 80;   // いつも並べる年の幅。外の年の出�
 const work = new SagaWork(store);
 let model = new SagaModel(null);
 let settings = {};
-let ui = { hidden: [], people: [], top: null };   // 端末が覚える見せ方
+let ui = { hidden: [], people: [], top: null, big: false };   // 端末が覚える見せ方
 let open = null;       // 開いている出来事のパス
 let editing = false;
 let fresh = null;      // まだ表題のない新しい出来事 { path, f }
@@ -85,10 +85,12 @@ function bind() {
   $('btn-people').onclick = () => { $('people-q').value = ''; renderPeople(); $('dlg-people').showModal(); };
   $('people-q').oninput = renderPeople;
   $('people-none').onclick = () => { ui.people = []; saveUi(); renderPeople(); renderChips(); renderGrid(); };
+  $('btn-big').onclick = () => { ui.big = !ui.big; saveUi(); renderChips(); renderGrid(); };
+  new ResizeObserver(fitBands).observe($('grid'));
   $('jump').onchange = () => { if ($('jump').value !== '') scrollToYear(Number($('jump').value)); $('jump').value = ''; };
   $('grid').addEventListener('scroll', debounce(() => { if (!work.snapshot) return; ui.top = topYear(); saveUi(); }, 300));
   $('grid').addEventListener('click', e => {
-    const b = e.target.closest('.ev');
+    const b = e.target.closest('.ev, .band');
     if (b) { show(b.dataset.path); return; }
     const td = e.target.closest('td');
     if (td) create(Number(td.parentElement.dataset.y), td.dataset.lens ?? '', td.dataset.person);
@@ -168,6 +170,7 @@ const shownLenses = () => model.lenses.filter(l => !ui.hidden.includes(l.name));
 function renderChips() {
   const toggle = n => { ui.hidden = ui.hidden.includes(n) ? ui.hidden.filter(x => x !== n) : [...ui.hidden, n]; saveUi(); renderChips(); renderGrid(); };
   const none = model.lenses.length > 0 && !shownLenses().length;
+  $('btn-big').setAttribute('aria-pressed', String(!!ui.big));
   $('chips').replaceChildren(
     ...ui.people.map(n => el('button', { class: 'p', title: `${n}の列をはずす`, onclick: () => togglePerson(n), text: `${n} ×` })),
     ...(ui.people.length ? [el('button', { onclick: () => { ui.hidden = none ? [] : model.lenses.map(l => l.name); saveUi(); renderChips(); renderGrid(); }, text: none ? '立場の列も出す' : '人だけにする' })] : []),
@@ -181,17 +184,33 @@ function togglePerson(n) {
 }
 
 function card(e, main, text) {
-  const f = e.f, end = num(f['終わり']);
+  const f = e.f, end = until(e);
   const cls = ['ev', main ? '' : 'see', e.fixed && main ? 'fixed' : '', e.life ? 'life' : '', main && !e.fixed && f['状態'] !== '決定' ? 'an' : '', main && f['柱'] === 'はい' ? 'pillar' : '', main && e.draft ? 'edited' : '', e.path === open ? 'on' : ''];
-  const sub = main && !e.life ? [f['季節'], end !== null ? `${end}年まで` : '', !e.fixed && f['状態'] !== '決定' ? '案' : ''].filter(Boolean).join('・') : '';
+  const sub = main && !e.life ? [f['季節'], end !== null ? `${f['年']}〜${end}年` : '', !e.fixed && f['状態'] !== '決定' ? '案' : ''].filter(Boolean).join('・') : '';
   return el('button', { class: cls.filter(Boolean).join(' '), 'data-path': e.path }, main ? f['表題'] || '（表題なし）' : text, sub ? el('small', { text: sub }) : null);
+}
+
+/** 「大きな出来事だけ」のときに残すもの。直している途中のものと開いているものは、いつも見せる。 */
+const shown = e => !ui.big || e.f['柱'] === 'はい' || e.draft || e.path === open;
+
+/** 期間の帯。始まりの年の欄に置き、終わりの年の下の端まで伸ばす（長さは並べた後に fitBands が決める）。 */
+function band(s) {
+  const f = s.e.f, cls = ['band', f['柱'] === 'はい' ? 'pillar' : '', f['状態'] !== '決定' && !s.e.fixed ? 'an' : '', s.e.path === open ? 'on' : ''];
+  return el('button', { class: cls.filter(Boolean).join(' '), 'data-path': s.e.path, 'data-to': s.to, style: `--lane:${s.lane}`, title: `${f['表題']}（${s.from}〜${s.to}年）`, tabindex: -1 }, el('span', { text: f['表題'] || '（表題なし）' }));
+}
+function fitBands() {
+  const g = $('grid'), hs = [...g.querySelectorAll('.band')].map(b => [b, g.querySelector(`tr[data-y="${b.dataset.to}"]`), b.closest('tr')]);
+  const px = hs.map(([, to, from]) => to.offsetTop + to.offsetHeight - from.offsetTop);
+  hs.forEach(([b], i) => { b.style.height = `${px[i] - 6}px`; });
 }
 
 function renderGrid() {
   const g = $('grid'), x = g.scrollLeft, row = y => g.querySelector(`tr[data-y="${y}"]`);
   const keep = topYear(), gapTop = (row(keep)?.offsetTop ?? 0) - g.scrollTop;   // 列や行の高さが変わっても、見ていた年を動かさない
-  const by = byYear(all()), lens = shownLenses();
-  const ys = [...by.keys()], from = Math.min(FIRST, ...ys), to = Math.max(LAST, ...ys);
+  const evs = all().filter(shown), by = byYear(evs), lens = shownLenses();
+  const pSpan = ui.people.map(n => spans(evs.filter(e => involves(e, n)))), lSpan = lens.map(l => spans(evs.filter(e => e.f['列'] === l.name)));
+  const cellOf = (ss, yr, attrs, ...kids) => { const n = lanesAt(ss, yr); return el('td', { ...attrs, style: n ? `--lanes:${n}` : null }, ss.filter(s => s.from === yr).map(band), kids); };
+  const ys = [...by.keys()], from = Math.min(FIRST, ...ys), to = Math.max(LAST, ...ys, ...[...pSpan, ...lSpan].flat().map(s => s.to));
   const body = [];
   for (let yr = from; yr <= to; yr++) {
     const es = by.get(yr) ?? [];
@@ -199,11 +218,12 @@ function renderGrid() {
     const cells = lens.map(l => ({ l, items: cell(es, l.name) }));
     const gap = !persons.some(p => p.es.length) && !cells.some(c => c.items.length);
     body.push(el('tr', { class: gap ? 'gap' : null, 'data-y': yr }, el('th', { scope: 'row', text: yr }),
-      persons.map(p => el('td', { 'data-person': p.n }, p.es.length ? el('div', { class: 'age', text: model.at(p.n, yr).age }) : null, p.es.map(e => card(e, true)))),
-      cells.map(c => el('td', { 'data-lens': c.l.name }, c.items.map(i => card(i.e, i.main, i.text))))));
+      persons.map((p, i) => cellOf(pSpan[i], yr, { 'data-person': p.n }, p.es.length ? el('div', { class: 'age', text: model.at(p.n, yr).age }) : null, p.es.map(e => card(e, true)))),
+      cells.map((c, i) => cellOf(lSpan[i], yr, { 'data-lens': c.l.name }, c.items.map(i => card(i.e, i.main, i.text))))));
   }
   g.replaceChildren(el('table', {}, el('thead', {}, el('tr', {}, el('th', { text: '年' }),
     ui.people.map(n => el('th', { class: 'p' }, n, el('small', { text: lifespan(n) }))), lens.map(l => el('th', { text: l.name })))), el('tbody', {}, body)));
+  fitBands();
   g.scrollLeft = x;
   if (row(keep)) g.scrollTop = row(keep).offsetTop - gapTop;
   $('jump').replaceChildren(el('option', { value: '', text: '年へ飛ぶ' }), ...Array.from({ length: Math.floor((to - from) / 5) + 1 }, (_, i) => from + i * 5).map(v => el('option', { value: v, text: `${v}年` })));
@@ -214,7 +234,7 @@ function lifespan(n) {
   return p && (p.born !== null || p.died !== null) ? `${p.born ?? '？'}〜${p.died ?? ''}年` : '';
 }
 
-const markOpen = () => document.querySelectorAll('#grid .ev').forEach(b => b.classList.toggle('on', b.dataset.path === open));
+const markOpen = () => document.querySelectorAll('#grid .ev, #grid .band').forEach(b => b.classList.toggle('on', b.dataset.path === open));
 
 function topYear() {
   const g = $('grid'), top = g.getBoundingClientRect().top + (g.querySelector('thead')?.offsetHeight ?? 0) + 2;
