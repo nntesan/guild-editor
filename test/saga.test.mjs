@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseEvent, serializeEvent, merge3, num, people, BODY } from '../js/saga/event.js';
+import { parseEvent, serializeEvent, merge3, lensesOf, list, num, people, BODY } from '../js/saga/event.js';
 import { SagaWork, EVENTS, wantedSaga } from '../js/saga/work.js';
 import { SagaModel, byYear, cell, lanesAt, reorder, sameYear, spans, until } from '../js/saga/model.js';
 
@@ -42,7 +42,7 @@ test('出来事の列と人は、表にある', () => {
   const m = new SagaModel(files), ls = m.lenses.map(l => l.name);
   for (const p of evs) {
     const f = parseEvent(files[p]);
-    assert.ok(ls.includes(f['列']), p); assert.ok(num(f['年']) !== null, p);
+    assert.ok(lensesOf(f).length && lensesOf(f).every(l => ls.includes(l)), p); assert.ok(num(f['年']) !== null, p);
     for (const k of Object.keys(f)) if (k.startsWith('見え方_')) assert.ok(ls.includes(k.slice(4)), p + k);
     for (const n of people(f)) assert.ok(m.people.has(n), p + n);
   }
@@ -60,6 +60,13 @@ test('その年の姿', () => {
   assert.equal(m.at('乙', 3).age, '年齢は未定');
   assert.equal(m.at('丙', 3).known, false);
 });
+test('主な列がいくつかあれば、どの列にも札が出て、その列の見え方も添う', () => {
+  const es = [{ path: 'a', f: { 年: '2', 列: 'い, ろ', 見え方_ろ: '見える', 見え方_は: '噂' } }];
+  const at = l => cell(es, l).map(c => [c.main, c.text]);
+  assert.deepEqual([at('い'), at('ろ'), at('は'), at('に')], [[[true, undefined]], [[true, '見える']], [[false, '噂']], []]);
+  assert.deepEqual(list({ 町: '甲、乙, 丙' }, '町'), ['甲', '乙', '丙']);
+});
+
 test('欄：主な列は札、ほかの列は見え方', () => {
   const es = byYear([{ path: 'a', f: { 年: '2', 列: 'い', 見え方_ろ: '見える' } }]).get(2);
   assert.equal(cell(es, 'い')[0].main, true);

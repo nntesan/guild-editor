@@ -37,7 +37,11 @@ function unquote(s) {
   return s;
 }
 
-export const people = f => (f['人'] ?? '').split(/[,、，]/).map(s => s.trim()).filter(Boolean);
+/** 「, 」や「、」で並べて書く項目（人・列・町）の値。 */
+export const list = (f, k) => (f[k] ?? '').split(/[,、，]/).map(s => s.trim()).filter(Boolean);
+export const people = f => list(f, '人');
+/** 主な列（いくつでも）。 */
+export const lensesOf = f => list(f, '列');
 /** 年の値（数でなければ null）。 */
 export const num = v => (v !== undefined && /^-?\d+$/.test(String(v).trim()) ? Number(v) : null);
 

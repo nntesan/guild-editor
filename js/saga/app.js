@@ -3,7 +3,7 @@ import * as store from '../store.js';
 import { GitHub } from '../github.js';
 import { SagaWork, EVENTS } from './work.js';
 import { SagaModel, byYear, covers, cell, involves, lanesAt, reorder, sameYear, spans, until } from './model.js';
-import { BODY, VIEW, num, people, parseEvent } from './event.js';
+import { BODY, VIEW, lensesOf, list, num, people, parseEvent } from './event.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, attrs = {}, ...kids) => {
@@ -187,7 +187,7 @@ function card(e, main, text) {
   const f = e.f, end = until(e);
   const cls = ['ev', main ? '' : 'see', e.fixed && main ? 'fixed' : '', e.life ? 'life' : '', main && !e.fixed && f['状態'] !== '決定' ? 'an' : '', main && f['柱'] === 'はい' ? 'pillar' : '', main && e.draft ? 'edited' : '', e.path === open ? 'on' : ''];
   const sub = main && !e.life ? [f['季節'], end !== null ? `${f['年']}〜${end}年` : '', !e.fixed && f['状態'] !== '決定' ? '案' : ''].filter(Boolean).join('・') : '';
-  return el('button', { class: cls.filter(Boolean).join(' '), 'data-path': e.path, 'data-ord': !e.fixed && num(f['順']) !== null ? f['順'] : null }, main ? f['表題'] || '（表題なし）' : text, sub ? el('small', { text: sub }) : null);
+  return el('button', { class: cls.filter(Boolean).join(' '), 'data-path': e.path, 'data-ord': !e.fixed && num(f['順']) !== null ? f['順'] : null }, main ? f['表題'] || '（表題なし）' : text, sub ? el('small', { text: sub }) : null, main && text ? el('small', { class: 'eye', text }) : null);
 }
 
 /** 「大きな出来事だけ」のときに残すもの。直している途中のものと開いているものは、いつも見せる。 */
@@ -241,7 +241,7 @@ function renderGrid() {
   const g = $('grid'), x = g.scrollLeft, row = y => g.querySelector(`tr[data-y="${y}"]`);
   const keep = topYear(), gapTop = (row(keep)?.offsetTop ?? 0) - g.scrollTop;   // 列や行の高さが変わっても、見ていた年を動かさない
   const evs = all().filter(shown), by = byYear(evs), lens = shownLenses();
-  const pSpan = ui.people.map(n => spans(evs.filter(e => involves(e, n)))), lSpan = lens.map(l => spans(evs.filter(e => e.f['列'] === l.name)));
+  const pSpan = ui.people.map(n => spans(evs.filter(e => involves(e, n)))), lSpan = lens.map(l => spans(evs.filter(e => lensesOf(e.f).includes(l.name))));
   const cellOf = (ss, yr, attrs, ...kids) => { const n = lanesAt(ss, yr); return el('td', { ...attrs, style: n ? `--lanes:${n}` : null }, ss.filter(s => s.from === yr).map(band), kids); };
   const ys = [...by.keys()], from = Math.min(FIRST, ...ys), to = Math.max(LAST, ...ys, ...[...pSpan, ...lSpan].flat().map(s => s.to));
   const body = [];
@@ -304,18 +304,18 @@ function reading(e) {
   const out = [
     el('div', { class: 'sidetop' }, el('button', { onclick: close, text: '年表へ戻る' }), e.fixed ? null : el('button', { class: 'primary', onclick: () => { editing = true; renderSide(); }, text: '書く' })),
     el('h2', { text: f['表題'] || '（表題なし）' }),
-    el('p', { class: 'meta', text: [`${f['年']}年${end !== null ? `〜${end}年` : ''}${f['季節'] ? `の${f['季節']}` : ''}${f['月'] ? `${f['月']}月` : ''}`, f['町'], f['列'], e.fixed ? 'ゲームの貴族の表から（ここでは直せない）' : f['状態']].filter(Boolean).join('　') }),
+    el('p', { class: 'meta', text: [`${f['年']}年${end !== null ? `〜${end}年` : ''}${f['季節'] ? `の${f['季節']}` : ''}${f['月'] ? `${f['月']}月` : ''}`, list(f, '町').join('・'), lensesOf(f).join('／'), e.fixed ? 'ゲームの貴族の表から（ここでは直せない）' : f['状態']].filter(Boolean).join('　') }),
     ns.length ? el('h3', { text: '関わる人（押すと、この年の姿）' }) : null, ns.length ? ppl : null, whoBox,
     views.length ? el('h3', { text: 'それぞれの目から' }) : null,
     views.length ? el('dl', { class: 'views' }, views.map(l => [el('dt', { text: l.name }), el('dd', { text: f[VIEW + l.name] })])) : null,
     f[BODY] ? el('h3', { text: '本文' }) : null, f[BODY] ? prose(f[BODY]) : null,
     mine.length > 1 ? el('h3', { text: 'この年の順（上ほど先に起きる）' }) : null,
     mine.length > 1 ? el('ol', { class: 'order' }, mine.map((o, i) => el('li', { class: o.path === e.path ? 'on' : null },
-      el('button', { class: 'go', disabled: o.path === e.path, onclick: () => show(o.path) }, o.f['表題'] || '（表題なし）', el('small', { text: o.f['列'] })),
+      el('button', { class: 'go', disabled: o.path === e.path, onclick: () => show(o.path) }, o.f['表題'] || '（表題なし）', el('small', { text: lensesOf(o.f).join('／') })),
       el('button', { class: 'mv', 'aria-label': `「${o.f['表題']}」を先にする`, disabled: i === 0, onclick: () => move(o.path, -1), text: '↑' }),
       el('button', { class: 'mv', 'aria-label': `「${o.f['表題']}」を後にする`, disabled: i === mine.length - 1, onclick: () => move(o.path, 1), text: '↓' })))) : null,
     same.length ? el('h3', { text: '同じ年に、ほかで' }) : null,
-    same.length ? el('div', { class: 'also' }, same.map(o => el('button', { onclick: () => show(o.path) }, o.f['表題'], ' ', el('small', { text: o.f['列'] })))) : null,
+    same.length ? el('div', { class: 'also' }, same.map(o => el('button', { onclick: () => show(o.path) }, o.f['表題'], ' ', el('small', { text: lensesOf(o.f).join('／') })))) : null,
     e.draft ? el('div', { class: 'actions' }, el('button', { onclick: () => undo(e.path), text: '送っていない直しを捨てる' })) : null,
   ].filter(Boolean);
   if (who && ns.includes(who)) { const n = who; who = null; pick(n); } else who = null;
@@ -401,24 +401,48 @@ function form(e) {
   const addNow = () => { const q = add.value.trim(); if (!q) return; const near = [...model.people.keys()].filter(x => x.includes(q)), n = !model.people.has(q) && near.length === 1 ? near[0] : q; if (!people(f).includes(n)) put('人', [...people(f), n].join(', ')); add.value = ''; drawPeople(); };
   add.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); addNow(); } });
   // 候補は「人を並べる」と同じく、立場ごとに分けて出す（欄に触れると開き、打った字で絞る）
-  const list = el('div', { class: 'people-list' }), box = el('div', { class: 'pick', hidden: true }, list, el('button', { type: 'button', onclick: () => { box.hidden = true; }, text: '候補を閉じる' }));
+  const names = el('div', { class: 'people-list' }), box = el('div', { class: 'pick', hidden: true }, names, el('button', { type: 'button', onclick: () => { box.hidden = true; }, text: '候補を閉じる' }));
   const drawList = () => {
-    const y = num(f['年']) ?? 0, top = list.scrollTop, on = new Set(people(f));
+    const y = num(f['年']) ?? 0, top = names.scrollTop, on = new Set(people(f));
     const gs = peopleGroups(add.value.trim(), n => on.has(n), n => { put('人', (on.has(n) ? people(f).filter(x => x !== n) : [...people(f), n]).join(', ')); drawPeople(); }, p => { const a = model.at(p.name, y); return [a.age, a.role].filter(Boolean).join('　'); });
-    list.replaceChildren(...(gs.length ? gs : [el('p', { class: 'hint', text: '人の表にない名前。Enter でそのまま足せる。' })]));
-    list.scrollTop = top;
+    names.replaceChildren(...(gs.length ? gs : [el('p', { class: 'hint', text: '人の表にない名前。Enter でそのまま足せる。' })]));
+    names.scrollTop = top;
   };
   add.addEventListener('focus', () => { if (box.hidden) { box.hidden = false; drawList(); } });
-  add.addEventListener('input', () => { box.hidden = false; list.scrollTop = 0; drawList(); });
+  add.addEventListener('input', () => { box.hidden = false; names.scrollTop = 0; drawList(); });
   drawPeople();
-  $('dl-towns').replaceChildren(...[...new Set(work.events().map(x => x.f['町']).filter(Boolean))].map(t => el('option', { value: t })));
+  // 主な列と町は、押すたびに付け外しする札で選ぶ（いくつでも）
+  const toggles = (k, names, keepOne) => {
+    const box = el('div', { class: 'toggles', role: 'group' });
+    const draw = () => {
+      const on = list(f, k), all = [...names, ...on.filter(n => !names.includes(n))];
+      box.replaceChildren(...all.map(n => el('button', { type: 'button', 'aria-pressed': String(on.includes(n)), text: n, onclick: () => {
+        const now = list(f, k), next = now.includes(n) ? now.filter(x => x !== n) : [...now, n];
+        if (keepOne && !next.length) { toast('主な列は、一つは要る。先にほかの列を選ぶ'); return; }
+        put(k, next.join(', '));
+        draw();
+      } })));
+    };
+    draw();
+    return { box, draw };
+  };
+  const lens = toggles('列', model.lenses.map(l => l.name), true);
+  const used = new Map();
+  for (const x of work.events()) for (const t of list(x.f, '町')) used.set(t, (used.get(t) ?? 0) + 1);
+  const town = toggles('町', [...used].sort((a, b) => b[1] - a[1]).map(([t]) => t));   // よく使う町から
+  const other = el('input', { id: 'f-town', placeholder: 'ここにない町は、書いて Enter', autocomplete: 'off', enterkeyhint: 'done' });
+  const addTown = () => { const now = list(f, '町'), more = list({ 町: other.value }, '町').filter(t => !now.includes(t)); other.value = ''; if (more.length) { put('町', [...now, ...more].join(', ')); town.draw(); } };
+  other.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); addTown(); } });
+  other.addEventListener('change', addTown);
   return [
     el('div', { class: 'sidetop' }, el('button', { onclick: close, text: '年表へ戻る' }), el('button', { class: 'primary', onclick: async () => { if (model.people.has(add.value.trim())) addNow(); await flush(); editing = false; if (!find(open)) { close(); return; } renderSide(); }, text: '書き終える' })),
     el('p', { class: 'saved', role: 'status' }),
     el('div', { class: 'form' },
       input('表題', '表題'),
       el('div', { class: 'row' }, input('年', '年', { type: 'number', oninput: ev => { f['順'] = ''; put('年', ev.target.value.trim()); drawPeople(); } }), input('終わり', '終わりの年', { type: 'number' }), select('季節', '季節', ['', '春', '夏', '秋', '冬'])),
-      el('div', { class: 'row' }, select('列', '主な列', model.lenses.map(l => l.name)), input('町', '町', { list: 'dl-towns' }), select('状態', '状態', ['案', '決定'])),
+      el('h3', { text: '主な列（いくつでも。選んだ列すべてに並ぶ）' }), lens.box,
+      el('h3', { text: '町（いくつでも）' }), town.box, other,
+      el('div', { class: 'row' }, select('状態', '状態', ['案', '決定'])),
       el('label', { class: 'check' }, el('input', { id: 'f-pillar', type: 'checkbox', checked: f['柱'] === 'はい', onchange: ev => put('柱', ev.target.checked ? 'はい' : '') }), '大筋の柱（色をつける）'),
       el('h3', { text: '関わる人' }), ppl, add, box,
       el('h3', { text: '本文（◇ で始まる行は案の色になる）' }), area(BODY, '', 'body', 12),
