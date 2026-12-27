@@ -74,6 +74,9 @@
 .form textarea { line-height: 1.7; resize: vertical; field-sizing: content; }
 .form textarea.body { min-height: 45vh; line-height: 1.85; }
 .form .row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 10px; }
+.toggles { display: flex; flex-wrap: wrap; gap: 6px; }
+.toggles button { padding: 4px 12px; color: var(--sub); }
+.toggles button[aria-pressed=true] { background: var(--sel); color: var(--ink); border-color: var(--accent); font-weight: 600; }
 .form label.check { display: flex; gap: 8px; align-items: center; min-height: var(--tap); color: var(--ink); font-size: 15px; }
 .form label.check input { width: 22px; height: 22px; }
 .saved { font-size: 13px; color: var(--ok); min-height: 1.4em; margin: 8px 0 0; }

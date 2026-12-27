@@ -1,6 +1,6 @@
 // 年表に出す中身：列、人（年ごとの年齢と立場）、貴族の表から作る読むだけの出来事。
 import { parseTsv, rows, cellsByName } from '../tsv.js';
-import { num, people, VIEW } from './event.js';
+import { lensesOf, num, people, VIEW } from './event.js';
 import { DIR } from './work.js';
 
 export const NOBLE = '王家と貴族';
@@ -95,10 +95,11 @@ export function spans(events) {
 /** その年に空けておく筋の数。 */
 export const lanesAt = (ss, y) => Math.max(0, ...ss.filter(s => s.from <= y && y <= s.to).map(s => s.lane + 1));
 
-/** 一つの欄に出すもの：主な列なら札、ほかの列なら、その目から見えたこと。 */
-export const cell = (es, lens) => [
-  ...es.filter(e => e.f['列'] === lens || e.f[VIEW + lens]).map(e => (e.f['列'] === lens ? { e, main: true } : { e, main: false, text: e.f[VIEW + lens] })),
-];
+/** 一つの欄に出すもの：主な列なら札（主な列がいくつかあれば、その列の目から見えたことも添える）、ほかの列なら、その目から見えたことだけ。 */
+export const cell = (es, lens) => es.flatMap(e => {
+  const ls = lensesOf(e.f), main = ls.includes(lens), text = e.f[VIEW + lens];
+  return main ? [{ e, main, text: ls.length > 1 ? text : undefined }] : text ? [{ e, main, text }] : [];
+});
 
 /** 同じ年に始まる、順を動かせる出来事（いまの順で）。 */
 export const sameYear = (events, y) => events.filter(e => !e.fixed && num(e.f['年']) === y).sort(byTime);
