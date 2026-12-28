@@ -102,14 +102,22 @@ export const cell = (es, lens) => es.flatMap(e => {
   return main ? [{ e, main, text: ls.length > 1 ? text : undefined }] : text ? [{ e, main, text }] : [];
 });
 
-/** 同じ年に始まる、順を動かせる出来事（いまの順で）。 */
-export const sameYear = (events, y) => events.filter(e => !e.fixed && num(e.f['年']) === y).sort(byTime);
-/** path の出来事を d だけ動かした後の、順を書き直す出来事：[{ e, 順 }]（変わるものだけ）。 */
+/** 「この年の順」に並ぶもの：その年に始まる出来事と、その年に終わる期間の終わり。[{ e, end }] を、いまの順で。 */
+export function sameYear(events, y) {
+  const own = events.filter(e => !e.fixed);
+  const at = x => num(x.e.f[orderKey(x)]), season = x => (x.end ? SEASON[x.e.f['終わりの季節']] ?? 13 : month(x.e.f));
+  return [...own.filter(e => num(e.f['年']) === y).map(e => ({ e, end: false })), ...own.filter(e => until(e) === y).map(e => ({ e, end: true }))]
+    .sort((a, b) => (at(a) === null) - (at(b) === null) || (at(a) ?? 0) - (at(b) ?? 0) || season(a) - season(b) || a.end - b.end || (a.e.path < b.e.path ? -1 : 1));
+}
+export const orderKey = x => (x.end ? '終わりの順' : '順');
+/** path のものを d だけ動かした後の、順を書き直すもの：[{ e, key, 順 }]（変わるものだけ）。 */
 export function reorder(list, path, d) {
-  const i = list.findIndex(e => e.path === path), j = i + d;
+  const i = list.findIndex(x => x.e.path === path), j = i + d;
   if (i < 0 || j < 0 || j >= list.length) return [];
   const l = [...list];
   l.splice(j, 0, ...l.splice(i, 1));
-  return l.map((e, k) => ({ e, 順: String(k + 1) })).filter(x => (x.e.f['順'] ?? '') !== x.順);
+  return l.map((x, k) => ({ e: x.e, key: orderKey(x), 順: String(k + 1) })).filter(x => (x.e.f[x.key] ?? '') !== x.順);
 }
+/** いつのことか：「17年冬〜29年秋」。 */
+export const when = e => { const f = e.f, t = until(e); return `${f['年']}年${f['季節'] ?? ''}${f['月'] ? `${f['月']}月` : ''}${t !== null ? `〜${t}年${f['終わりの季節'] ?? ''}` : ''}`; };
 export const involves = (e, name) => people(e.f).includes(name);

@@ -2,7 +2,7 @@
 import * as store from '../store.js';
 import { GitHub } from '../github.js';
 import { SagaWork, EVENTS } from './work.js';
-import { SagaModel, byYear, covers, cell, involves, lanesAt, reorder, sameYear, spans, until } from './model.js';
+import { SagaModel, byYear, covers, cell, involves, lanesAt, reorder, sameYear, spans, until, when } from './model.js';
 import { WHO, formatRoles, parseRoles } from './people.js';
 import { BODY, VIEW, lensesOf, list, num, people, parseEvent } from './event.js';
 
@@ -188,17 +188,28 @@ function togglePerson(n) {
 function card(e, main, text) {
   const f = e.f, end = until(e);
   const cls = ['ev', main ? '' : 'see', e.fixed && main ? 'fixed' : '', e.life ? 'life' : '', main && !e.fixed && f['状態'] !== '決定' ? 'an' : '', main && f['柱'] === 'はい' ? 'pillar' : '', main && e.draft ? 'edited' : '', e.path === open ? 'on' : ''];
-  const sub = main && !e.life ? [f['季節'], end !== null ? `${f['年']}〜${end}年` : '', !e.fixed && f['状態'] !== '決定' ? '案' : ''].filter(Boolean).join('・') : '';
+  const sub = main && !e.life ? [end !== null ? when(e) : f['季節'], !e.fixed && f['状態'] !== '決定' ? '案' : ''].filter(Boolean).join('・') : '';
   return el('button', { class: cls.filter(Boolean).join(' '), 'data-path': e.path, 'data-ord': !e.fixed && num(f['順']) !== null ? f['順'] : null }, main ? f['表題'] || '（表題なし）' : text, sub ? el('small', { text: sub }) : null, main && text ? el('small', { class: 'eye', text }) : null);
 }
 
 /** 「大きな出来事だけ」のときに残すもの。直している途中のものと開いているものは、いつも見せる。 */
 const shown = e => !ui.big || e.f['柱'] === 'はい' || e.draft || e.path === open;
 
-/** 期間の帯。始まりの年の欄に置き、終わりの年の下の端まで伸ばす（長さは並べた後に fitBands が決める）。 */
+/** 期間の帯。始まりの年の欄に置く。上の端は同じ出来事の札に、下の端は終わりの順（なければ終わりの年の下の端）に、並べた後の fitBands が合わせる。 */
 function band(s) {
   const f = s.e.f, cls = ['band', f['柱'] === 'はい' ? 'pillar' : '', f['状態'] !== '決定' && !s.e.fixed ? 'an' : '', s.e.path === open ? 'on' : ''];
   return el('button', { class: cls.filter(Boolean).join(' '), 'data-path': s.e.path, 'data-to': s.to, style: `--lane:${s.lane}`, title: `${f['表題']}（${s.from}〜${s.to}年）`, tabindex: -1 }, el('span', { text: f['表題'] || '（表題なし）' }));
+}
+/** 終わりの順が決まっている期間の、終わりの目印（高さのない要素。並べる高さだけを決める）。 */
+const fin = s => ({ ord: num(s.e.f['終わりの順']), node: el('i', { class: 'fin', 'data-path': s.e.path, 'data-ord': s.e.f['終わりの順'] }) });
+/** 札の並びの中へ、終わりの目印を順のとおりに差し込む。 */
+function withFins(cards, fins) {
+  const out = [...cards];
+  for (const x of fins.filter(x => x.ord !== null).sort((a, b) => a.ord - b.ord)) {
+    const i = out.findIndex(c => !c.dataset.ord || Number(c.dataset.ord) > x.ord);
+    out.splice(i < 0 ? out.length : i, 0, x.node);
+  }
+  return out;
 }
 /**
  * 順の決まった出来事を、先に起きたものほど上に出す：同じ出来事は、どの列でも同じ高さにそろえ、
@@ -206,7 +217,7 @@ function band(s) {
  */
 const STEP = 20;
 function alignOrder() {
-  const evs = [...$('grid').querySelectorAll('td > .ev')];
+  const evs = [...$('grid').querySelectorAll('td > .ev, td > .fin')];
   for (const b of evs) b.style.marginTop = '';
   const rows = new Map();
   for (const b of evs) { const tr = b.closest('tr'); if (!rows.has(tr)) rows.set(tr, []); rows.get(tr).push(b); }
@@ -234,9 +245,14 @@ function alignOrder() {
   for (const [b, m] of out) b.style.marginTop = `${m}px`;
 }
 function fitBands() {
-  const g = $('grid'), hs = [...g.querySelectorAll('.band')].map(b => [b, g.querySelector(`tr[data-y="${b.dataset.to}"]`), b.closest('tr')]);
-  const px = hs.map(([, to, from]) => to.offsetTop + to.offsetHeight - from.offsetTop);
-  hs.forEach(([b], i) => { b.style.height = `${px[i] - 6}px`; });
+  const g = $('grid');
+  const at = [...g.querySelectorAll('.band')].map(b => {
+    const td = b.parentElement, same = x => x.dataset.path === b.dataset.path, end = g.querySelector(`tr[data-y="${b.dataset.to}"]`).children[td.cellIndex];
+    const box = td.getBoundingClientRect().top, card = [...td.querySelectorAll(':scope > .ev')].find(same), mark = [...end.querySelectorAll(':scope > .fin')].find(same);
+    const top = card ? card.getBoundingClientRect().top - box : 3;
+    return [b, top, (mark ? mark.getBoundingClientRect().top : end.getBoundingClientRect().bottom - 3) - box - top];
+  });
+  for (const [b, top, h] of at) { b.style.top = `${top}px`; b.style.height = `${Math.max(h, 24)}px`; }
 }
 
 function renderGrid() {
@@ -244,7 +260,7 @@ function renderGrid() {
   const keep = topYear(), gapTop = (row(keep)?.offsetTop ?? 0) - g.scrollTop;   // 列や行の高さが変わっても、見ていた年を動かさない
   const evs = all().filter(shown), by = byYear(evs), lens = shownLenses();
   const pSpan = ui.people.map(n => spans(evs.filter(e => involves(e, n)))), lSpan = lens.map(l => spans(evs.filter(e => lensesOf(e.f).includes(l.name))));
-  const cellOf = (ss, yr, attrs, ...kids) => { const n = lanesAt(ss, yr); return el('td', { ...attrs, style: n ? `--lanes:${n}` : null }, ss.filter(s => s.from === yr).map(band), kids); };
+  const cellOf = (ss, yr, attrs, age, cards) => { const n = lanesAt(ss, yr); return el('td', { ...attrs, style: n ? `--lanes:${n}` : null }, ss.filter(s => s.from === yr).map(band), age, withFins(cards, ss.filter(s => s.to === yr).map(fin))); };
   const ys = [...by.keys()], from = Math.min(FIRST, ...ys), to = Math.max(LAST, ...ys, ...[...pSpan, ...lSpan].flat().map(s => s.to));
   const body = [];
   for (let yr = from; yr <= to; yr++) {
@@ -254,7 +270,7 @@ function renderGrid() {
     const gap = !persons.some(p => p.es.length) && !cells.some(c => c.items.length);
     body.push(el('tr', { class: gap ? 'gap' : null, 'data-y': yr }, el('th', { scope: 'row', text: yr }),
       persons.map((p, i) => cellOf(pSpan[i], yr, { 'data-person': p.n }, p.es.length ? el('div', { class: 'age', text: model.at(p.n, yr).age }) : null, p.es.map(e => card(e, true)))),
-      cells.map((c, i) => cellOf(lSpan[i], yr, { 'data-lens': c.l.name }, c.items.map(i => card(i.e, i.main, i.text))))));
+      cells.map((c, i) => cellOf(lSpan[i], yr, { 'data-lens': c.l.name }, null, c.items.map(i => card(i.e, i.main, i.text))))));
   }
   g.replaceChildren(el('table', {}, el('thead', {}, el('tr', {}, el('th', { text: '年' }),
     ui.people.map(n => el('th', { class: 'p' }, n, el('small', { text: lifespan(n) }))), lens.map(l => el('th', { text: l.name })))), el('tbody', {}, body)));
@@ -295,7 +311,8 @@ function renderSide() {
 function reading(e) {
   const f = e.f, y = num(f['年']), end = num(f['終わり']), ns = people(f);
   const views = model.lenses.filter(l => f[VIEW + l.name]);
-  const mine = e.fixed ? [] : sameYear(all(), y), same = all().filter(o => o.path !== e.path && covers(o, y) && !mine.includes(o) && !mine.some(m => m.path === o.path));
+  const mine = e.fixed ? [] : sameYear(all(), y), same = all().filter(o => o.path !== e.path && covers(o, y) && !mine.some(m => m.e.path === o.path));
+  const last = e.fixed || until(e) === null ? [] : sameYear(all(), end);
   const whoBox = el('div');
   const ppl = el('div', { class: 'ppl' }, ns.map(n => el('button', { 'data-n': n, onclick: () => pick(n) }, n, el('small', { text: model.at(n, y).age }))));
   const pick = n => {
@@ -306,16 +323,13 @@ function reading(e) {
   const out = [
     el('div', { class: 'sidetop' }, el('button', { onclick: close, text: '年表へ戻る' }), e.fixed ? null : el('button', { class: 'primary', onclick: () => { editing = true; renderSide(); }, text: '書く' })),
     el('h2', { text: f['表題'] || '（表題なし）' }),
-    el('p', { class: 'meta', text: [`${f['年']}年${end !== null ? `〜${end}年` : ''}${f['季節'] ? `の${f['季節']}` : ''}${f['月'] ? `${f['月']}月` : ''}`, list(f, '町').join('・'), lensesOf(f).join('／'), e.fixed ? 'ゲームの貴族の表から（ここでは直せない）' : f['状態']].filter(Boolean).join('　') }),
+    el('p', { class: 'meta', text: [when(e), list(f, '町').join('・'), lensesOf(f).join('／'), e.fixed ? 'ゲームの貴族の表から（ここでは直せない）' : f['状態']].filter(Boolean).join('　') }),
     ns.length ? el('h3', { text: '関わる人（押すと、この年の姿）' }) : null, ns.length ? ppl : null, whoBox,
     views.length ? el('h3', { text: 'それぞれの目から' }) : null,
     views.length ? el('dl', { class: 'views' }, views.map(l => [el('dt', { text: l.name }), el('dd', { text: f[VIEW + l.name] })])) : null,
     f[BODY] ? el('h3', { text: '本文' }) : null, f[BODY] ? prose(f[BODY]) : null,
-    mine.length > 1 ? el('h3', { text: 'この年の順（上ほど先に起きる）' }) : null,
-    mine.length > 1 ? el('ol', { class: 'order' }, mine.map((o, i) => el('li', { class: o.path === e.path ? 'on' : null },
-      el('button', { class: 'go', disabled: o.path === e.path, onclick: () => show(o.path) }, o.f['表題'] || '（表題なし）', el('small', { text: lensesOf(o.f).join('／') })),
-      el('button', { class: 'mv', 'aria-label': `「${o.f['表題']}」を先にする`, disabled: i === 0, onclick: () => move(o.path, -1), text: '↑' }),
-      el('button', { class: 'mv', 'aria-label': `「${o.f['表題']}」を後にする`, disabled: i === mine.length - 1, onclick: () => move(o.path, 1), text: '↓' })))) : null,
+    orderList(e, y, mine, 'この年の順（上ほど先に起きる）'),
+    orderList(e, end, last, `終わりの年（${end}年）の順`),
     same.length ? el('h3', { text: '同じ年に、ほかで' }) : null,
     same.length ? el('div', { class: 'also' }, same.map(o => el('button', { onclick: () => show(o.path) }, o.f['表題'], ' ', el('small', { text: lensesOf(o.f).join('／') })))) : null,
     e.draft ? el('div', { class: 'actions' }, el('button', { onclick: () => undo(e.path), text: '送っていない直しを捨てる' })) : null,
@@ -324,11 +338,20 @@ function reading(e) {
   return out;
 }
 
+/** その年の順。期間の終わりも一緒に並び、↑↓ で動かせる。 */
+function orderList(e, y, xs, title) {
+  if (xs.length < 2) return null;
+  const name = x => `${x.e.f['表題'] || '（表題なし）'}${x.end ? '（終わり）' : ''}`;
+  return el('div', {}, el('h3', { text: title }), el('ol', { class: 'order' }, xs.map((x, i) => el('li', { class: [x.e.path === e.path ? 'on' : '', x.end ? 'end' : ''].filter(Boolean).join(' ') || null },
+    el('button', { class: 'go', disabled: x.e.path === e.path, onclick: () => show(x.e.path) }, name(x), el('small', { text: lensesOf(x.e.f).join('／') })),
+    el('button', { class: 'mv', 'aria-label': `「${name(x)}」を先にする`, disabled: i === 0, onclick: () => move(x.e.path, y, -1), text: '↑' }),
+    el('button', { class: 'mv', 'aria-label': `「${name(x)}」を後にする`, disabled: i === xs.length - 1, onclick: () => move(x.e.path, y, 1), text: '↓' })))));
+}
+
 let moving = Promise.resolve();   // 続けて押しても、一つずつ順に直す
-function move(path, d) {
+function move(path, y, d) {
   moving = moving.then(async () => {
-    const y = num(find(path)?.f['年']);
-    for (const x of reorder(sameYear(all(), y), path, d)) await work.edit(x.e.path, { ...x.e.f, 順: x.順 });
+    for (const x of reorder(sameYear(all(), y), path, d)) await work.edit(x.e.path, { ...x.e.f, [x.key]: x.順 });
     const s = $('side').scrollTop;
     renderStatus(); renderGrid(); renderSide();
     $('side').scrollTop = s;
@@ -368,6 +391,7 @@ function prose(text) {
 // ───────── 書く ─────────
 
 let pending = null;   // まだしまっていない直し { path, f }
+const SEASONS = ['', '春', '夏', '秋', '冬'];
 const later = debounce(() => flush(), 250);
 
 async function flush() {
@@ -442,7 +466,8 @@ function form(e) {
     el('p', { class: 'saved', role: 'status' }),
     el('div', { class: 'form' },
       input('表題', '表題'),
-      el('div', { class: 'row' }, input('年', '年', { type: 'number', oninput: ev => { f['順'] = ''; put('年', ev.target.value.trim()); drawPeople(); } }), input('終わり', '終わりの年', { type: 'number' }), select('季節', '季節', ['', '春', '夏', '秋', '冬'])),
+      el('div', { class: 'row pair' }, input('年', '年', { type: 'number', oninput: ev => { f['順'] = ''; put('年', ev.target.value.trim()); drawPeople(); } }), select('季節', '季節', SEASONS)),
+      el('div', { class: 'row pair' }, input('終わり', '終わりの年（続くとき）', { type: 'number', oninput: ev => { f['終わりの順'] = ''; put('終わり', ev.target.value.trim()); } }), select('終わりの季節', '終わりの季節', SEASONS)),
       el('h3', { text: '主な列（いくつでも。選んだ列すべてに並ぶ）' }), lens.box,
       el('h3', { text: '町（いくつでも）' }), town.box, other,
       el('div', { class: 'row' }, select('状態', '状態', ['案', '決定'])),

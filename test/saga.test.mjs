@@ -5,7 +5,7 @@ import path from 'node:path';
 import { parseEvent, serializeEvent, merge3, lensesOf, list, num, people, BODY } from '../js/saga/event.js';
 import { WHO, applyPeople, formatRoles, parseRoles, personText } from '../js/saga/people.js';
 import { SagaWork, EVENTS, PEOPLE, wantedSaga } from '../js/saga/work.js';
-import { SagaModel, byYear, cell, lanesAt, reorder, sameYear, spans, until } from '../js/saga/model.js';
+import { SagaModel, byYear, cell, lanesAt, reorder, sameYear, spans, until, when } from '../js/saga/model.js';
 
 const REPO = process.env.GUILD_REPO ?? path.resolve(import.meta.dirname, '../../guild');
 const files = {};
@@ -86,7 +86,7 @@ test('同じ年の順：順のあるもの、ないもの、貴族。入れ替�
   const l = [e('n', undefined, { fixed: true }), e('a'), e('c', '1'), e('b', '2')];
   assert.deepEqual(byYear(l).get(5).map(x => x.path), ['c', 'b', 'a', 'n']);
   const s = sameYear(l, 5);
-  assert.deepEqual(s.map(x => x.path), ['c', 'b', 'a']);
+  assert.deepEqual(s.map(x => x.e.path), ['c', 'b', 'a']);
   assert.deepEqual(reorder(s, 'a', -1).map(x => [x.e.path, x.順]), [['a', '2'], ['b', '3']]);
   assert.deepEqual(reorder(s, 'c', -1), []);
 });
@@ -189,4 +189,15 @@ test('人を直す・足す・消すを、出来事と一緒に送る', async ()
   await w.settle(r.conflicts[0], 'mine');
   await w.send(gh, 'm');
   assert.match(gh.files[PEOPLE], /甲\t-4\t9/);
+});
+
+test('期間の終わりも、その年の順に並んで動かせる', () => {
+  const e = (path, f) => ({ path, f: { 年: '5', ...f } });
+  const span = e('s', { 年: '2', 終わり: '5', 季節: '冬', 終わりの季節: '夏' });
+  const l = [e('a', { 季節: '秋' }), e('b', { 季節: '春' }), span];
+  assert.deepEqual(sameYear(l, 5).map(x => [x.e.path, x.end]), [['b', false], ['s', true], ['a', false]]);
+  assert.deepEqual(reorder(sameYear(l, 5), 's', 1).map(x => [x.e.path, x.key, x.順]), [['b', '順', '1'], ['a', '順', '2'], ['s', '終わりの順', '3']]);
+  assert.deepEqual(sameYear(l, 2).map(x => [x.e.path, x.end]), [['s', false]]);
+  assert.equal(when(span), '2年冬〜5年夏');
+  assert.equal(when(e('a', { 季節: '秋' })), '5年秋');
 });
