@@ -12,7 +12,9 @@ const files = {};
 (function walk(d) { for (const e of fs.readdirSync(path.join(REPO, d), { withFileTypes: true })) { const p = d + '/' + e.name; if (e.isDirectory()) walk(p); else if (wantedSaga(p)) files[p] = fs.readFileSync(path.join(REPO, p), 'utf8'); } })('GuildSim');
 const evs = Object.keys(files).filter(p => p.startsWith(EVENTS));
 
-const memStore = () => { const m = new Map(); return { get: async k => structuredClone(m.get(k)), set: async (k, v) => { m.set(k, structuredClone(v)); } }; };
+const memStore = () => { const m = new Map(); return { get: async k => structuredClone(m.get(k)), set: async (k, v) => { m.set(k, structuredClone(v)); },
+  update: async (k, f) => { const v = f(structuredClone(m.get(k))); if (v === undefined) m.delete(k); else m.set(k, structuredClone(v)); },
+  entries: async p => [...m].filter(([k]) => k.startsWith(p)).map(x => structuredClone(x)) }; };
 class FakeGh {
   constructor(f) { this.files = { ...f }; this.n = 1; this.hook = null; }
   async head() { return 'c' + this.n; }
@@ -154,6 +156,60 @@ test('下書きは、開き直しても残る', async () => {
   const w2 = new SagaWork(w.store);
   await w2.load();
   assert.equal(parseEvent(w2.text(P))['町'], 'x');
+});
+test('前の版がまとめてしまった下書きを、そのまま引き継ぐ', async () => {
+  const { w } = await setup();
+  await w.store.set('saga.drafts', { [P]: { base: ev(), mine: ev({ [BODY]: '前の版' }) } });
+  const w2 = new SagaWork(w.store);
+  await w2.load();
+  assert.match(w2.text(P), /前の版/);
+  assert.equal(await w.store.get('saga.drafts'), undefined);
+});
+const twoTabs = async () => { const { gh, w: a } = await setup({ [EVENTS + '002-b.md']: ev({ 表題: 'い' }) }), b = new SagaWork(a.store); await b.load(); return { gh, a, b, again: async () => { const w = new SagaWork(a.store); await w.load(); return w; } }; };
+const set = (w, p, o) => w.edit(p, { ...parseEvent(w.text(p)), ...o });
+test('古いタブで書いても、別のタブの下書きは消えない', async () => {
+  const { a, b, again } = await twoTabs(), Q = EVENTS + '002-b.md';
+  await set(b, Q, { [BODY]: '新しいタブ' });
+  await set(a, P, { [BODY]: '古いタブ' });
+  const w = await again();
+  assert.match(w.text(Q), /新しいタブ/);
+  assert.match(w.text(P), /古いタブ/);
+});
+test('同じ出来事を二つのタブで書いたら、項目ごとに混ぜ、文がぶつかった分は別に残す', async () => {
+  const { a, b, again } = await twoTabs();
+  await set(b, P, { 町: '商都', [BODY]: '新しいタブ' });
+  await set(a, P, { 季節: '秋', [BODY]: '古いタブ' });
+  const w = await again(), xs = w.events().filter(e => e.path.startsWith(P.slice(0, -3)));
+  assert.deepEqual([parseEvent(w.text(P))['町'], parseEvent(w.text(P))['季節'], parseEvent(w.text(P))[BODY]], ['商都', '秋', '古いタブ']);
+  assert.deepEqual(xs.map(e => e.f[BODY]).sort(), ['古いタブ', '新しいタブ']);
+  await set(a, P, { [BODY]: '古いタブの続き' });
+  assert.equal((await again()).count, 2);
+});
+test('画面に戻ると、別のタブで書いた分・送った分を読み直す', async () => {
+  const { gh, a, b } = await twoTabs();
+  await set(b, P, { [BODY]: '書いた' });
+  assert.deepEqual(await a.sync(), [P]);
+  assert.match(a.text(P), /書いた/);
+  await b.send(gh, 'm');
+  assert.ok((await a.sync()).includes(P));
+  assert.equal(a.count, 0);
+  assert.match(a.text(P), /書いた/);
+});
+test('端末にしまえなくても直しは残り、送ることもでき、直ればしまい直す', async () => {
+  const { gh, w } = await setup(), { update, set: put } = w.store;
+  w.store.update = w.store.set = async () => { throw new Error('x'); };
+  await set(w, P, { [BODY]: '残る' });
+  assert.ok(w.failed);
+  assert.match(w.text(P), /残る/);
+  assert.equal((await w.send(gh, 'm')).ok, true);
+  assert.match(gh.files[P], /残る/);
+  await set(w, P, { [BODY]: '次' });
+  Object.assign(w.store, { update, set: put });
+  await w.saveDrafts();
+  assert.equal(w.failed, null);
+  const w2 = new SagaWork(w.store);
+  await w2.load();
+  assert.match(w2.text(P), /次/);
 });
 
 test('人の表：直さなければ一字も変わらず、直した人の行だけが変わる', () => {
