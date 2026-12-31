@@ -39,7 +39,13 @@ async function start() {
   await oneTab();
   settings = { repo: 'nntesan/guild', branch: 'main', ...((await store.get('settings')) ?? {}) };
   ui = { ...ui, ...((await store.get('saga.ui')) ?? {}) };
-  await work.load();
+  try { await work.load(); }
+  catch (e) {   // 下書きを読めないまま始めると、なくなったように見える
+    document.body.append(el('div', { class: 'inactive' }, el('div', {}, el('h2', { text: '端末の下書きを読めなかった' }),
+      el('p', { text: `下書きは消していません。開き直してください。（${e?.message || e}）` }), el('button', { onclick: () => location.reload(), text: '開き直す' }))));
+    return;
+  }
+  work.onsave = renderSaved;
   model = new SagaModel(work.files());
   bind();
   readHash();
@@ -101,7 +107,11 @@ function bind() {
   window.addEventListener('online', renderStatus);
   window.addEventListener('offline', renderStatus);
   window.addEventListener('pagehide', flush);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); else wake(); });
+  window.addEventListener('pageshow', e => { if (e.persisted) wake(); });
+  window.addEventListener('beforeunload', e => { if (work.failed) e.preventDefault(); });
+  $('unsaved-retry').onclick = () => work.saveDrafts();
+  $('unsaved-copy').onclick = copyDrafts;
   window.addEventListener('unhandledrejection', e => toast(e.reason?.message || String(e.reason)));
   window.addEventListener('keydown', e => { if (e.key === 'Escape' && open && !document.querySelector('dialog[open]')) close(); });
 }
@@ -155,7 +165,7 @@ function renderStatus() {
   $('btn-send').disabled = !n;
   $('btn-conflicts').hidden = !work.conflicts.length;
   $('btn-conflicts').textContent = `食い違い ${work.conflicts.length}`;
-  $('status').textContent = [navigator.onLine ? '' : '電波なし', n ? `未送信 ${n} 件（この端末にしまってある）` : ''].filter(Boolean).join('・');
+  $('status').textContent = [navigator.onLine ? '' : '電波なし', n ? `未送信 ${n} 件（${work.failed ? 'まだ端末にしまえていない' : 'この端末にしまってある'}）` : ''].filter(Boolean).join('・');
 }
 
 function renderWelcome() {
@@ -390,7 +400,7 @@ function prose(text) {
 
 // ───────── 書く ─────────
 
-let pending = null;   // まだしまっていない直し { path, f }
+let pending = null;   // まだしまっていない直し { path, f, keys }（keys＝この欄で触った項目）
 const SEASONS = ['', '春', '夏', '秋', '冬'];
 const later = debounce(() => flush(), 250);
 
@@ -399,13 +409,44 @@ async function flush() {
   const p = pending;
   pending = null;
   if (fresh?.path === p.path) {
-    if (!p.f['表題'] && !p.f[BODY]) return;   // 何も書いていない新しい出来事はしまわない
+    if (!Object.keys(p.f).some(k => (k === '表題' || k === BODY || k.startsWith(VIEW)) && p.f[k])) return;   // 何も書いていない新しい出来事はしまわない
     fresh = null;
+    await work.edit(p.path, p.f);
+  } else {   // 欄を開いてから中身が新しくなっていても（取ってきた・別のタブで書いた）、触っていない項目は巻き戻さない
+    const now = find(p.path)?.f;
+    await work.edit(p.path, now ? { ...now, ...Object.fromEntries([...p.keys].map(k => [k, p.f[k] ?? ''])) } : p.f);
   }
-  await work.edit(p.path, p.f);
-  const s = document.querySelector('.saved');
-  if (s) s.textContent = 'この端末にしまった（「送る」で main へ）';
   renderStatus(); renderGrid();
+}
+
+/** しまえたか・しまえていないかを見せる。しまえていないあいだは、くり返し試す。 */
+let retry;
+function renderSaved() {
+  const s = document.querySelector('.saved'), bad = !!work.failed;
+  if (s && !pending) s.textContent = bad ? 'まだ端末にしまえていない' : s.textContent ? 'この端末にしまった（「送る」で main へ）' : '';
+  s?.classList.toggle('bad', bad);
+  $('unsaved').hidden = !bad;
+  renderStatus();
+  document.body.classList.toggle('unsaved', bad);
+  clearTimeout(retry);
+  if (bad) retry = setTimeout(() => work.saveDrafts(), 5000);
+}
+
+async function copyDrafts() {
+  await flush();
+  const text = Object.entries(work.drafts).filter(([, d]) => d.mine !== null).map(([p, d]) => `${titleOf(p)}\n${d.mine}`).join('\n\n');
+  try { await navigator.clipboard.writeText(text); toast('書いたものをコピーした。メモなどに貼っておける'); } catch { toast('コピーできなかった'); }
+}
+
+/** 画面に戻ったとき：別のタブで書いた分・取ってきた分を読み直す。 */
+async function wake() {
+  if (inactive) return;
+  await flush();
+  const changed = await work.sync();
+  if (!changed.length) return;
+  model = new SagaModel(work.files());
+  refresh();
+  if (editing && !pending && changed.includes(open)) renderSide();
 }
 
 function create(year, lens, person) {
@@ -417,7 +458,8 @@ function create(year, lens, person) {
 
 function form(e) {
   const f = { ...e.f };
-  const put = (k, v) => { f[k] = v; pending = { path: e.path, f: { ...f } }; const s = document.querySelector('.saved'); if (s) s.textContent = '…'; later(); };
+  const keys = new Set();
+  const put = (k, v) => { f[k] = v; for (const x of Object.keys(f)) if ((f[x] ?? '') !== (e.f[x] ?? '')) keys.add(x); pending = { path: e.path, f: { ...f }, keys }; const s = document.querySelector('.saved'); if (s) s.textContent = '…'; later(); };
   const input = (k, label, attrs = {}) => el('label', {}, label, el('input', { id: 'f-' + k, value: f[k] ?? '', autocomplete: 'off', oninput: ev => put(k, ev.target.value.trim()), ...attrs }));
   const select = (k, label, opts) => { const v = f[k] ?? ''; const s = el('select', { id: 'f-' + k, onchange: ev => put(k, ev.target.value) }, (opts.includes(v) ? opts : [v, ...opts]).map(o => el('option', { value: o, text: o || '—' }))); s.value = v; return el('label', {}, label, s); };
   const area = (k, label, cls, rows) => el('label', {}, label, el('textarea', { id: 'f-' + k, class: cls, rows, value: f[k] ?? '', oninput: ev => put(k, ev.target.value) }));
@@ -609,7 +651,7 @@ async function openSend() {
 async function send() {
   const res = $('send-result'), say = (cls, t) => res.replaceChildren(el('div', { class: cls, text: t }));
   if (!settings.token) { say('err', '設定でトークンを貼ってから'); return; }
-  if (!navigator.onLine) { say('err', '電波がない。直しはこの端末にしまってあるので、つながってからもう一度'); return; }
+  if (!navigator.onLine) { say('err', work.failed ? '電波がない。端末にもしまえていないので、ページを閉じずに待つか「書いたものをコピー」を' : '電波がない。直しはこの端末にしまってあるので、つながってからもう一度'); return; }
   $('send-go').disabled = true;
   say('', '送っている…');
   const names = Object.keys(work.drafts).map(titleOf);

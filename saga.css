@@ -82,6 +82,11 @@
 .order .end .go { font-weight: 400; color: var(--sub); }
 .form label.check { display: flex; gap: 8px; align-items: center; min-height: var(--tap); color: var(--ink); font-size: 15px; }
 .form label.check input { width: 22px; height: 22px; }
+div.unsaved { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; background: #b3261e; color: #fff; font-size: 14px; }
+div.unsaved[hidden] { display: none; }
+div.unsaved span { flex: 1 1 260px; }
+div.unsaved button { background: #fff; color: #b3261e; }
+.saved.bad { color: #b3261e; font-weight: 600; }
 .saved { font-size: 13px; color: var(--ok); min-height: 1.4em; margin: 8px 0 0; }
 #people-q { width: 100%; min-height: var(--tap); padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 #person .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
@@ -111,6 +116,9 @@
   .saga .bar button { padding: 0 10px; font-size: 14px; }
   .saga .status { order: 9; flex-basis: 100%; }
   .saga .status:empty { display: none; }
+  div.unsaved { position: fixed; inset: auto 0 0; z-index: 10; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  body.unsaved .toast { bottom: 150px; }
+  body.unsaved #side { padding-bottom: 140px; }
   .open #side { position: fixed; inset: 0; width: auto; z-index: 9; border: 0; padding-top: max(12px, env(safe-area-inset-top)); }
 }
 
