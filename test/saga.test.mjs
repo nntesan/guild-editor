@@ -52,6 +52,19 @@ test('出来事の列と人は、表にある', () => {
   assert.ok(m.fixed.every(e => !/[{}]/.test(e.f['表題'])));
   assert.ok(m.fixed.length > 0);
 });
+test('貴族の家の列と、生まれの札の両親（作り物の表で）', () => {
+  const D = 'GuildSim/data/', m = new SagaModel({
+    [D + 'houses.tsv']: 'キー\nA\nB\n',
+    [D + 'named.tsv']: 'キー\t家\t生\t没\t父\t母\t入る\nf\tA\t-30\t50\t\t\t\nm\tB\t-28\t50\t\t\t\nc\tA\t5\t\tf\tm\t\nd\tA\t5\t\tf\tm\t\nx\tB\t5\t\t\t\t\nz\tB\t5\t\t\t\t縁組\n',
+    [D + 'named_events.tsv']: '年\t月\t種\t甲\t乙\t家\t重さ\t文\n2\t\t縁組\tf\tm\tA\t2\t\n' });
+  const t = k => m.fixed.filter(e => e.life && e.f['表題'].includes(k)), col = h => m.fixed.filter(e => m.inColumn(e, '家:' + h)).map(e => e.f['表題']);
+  assert.deepEqual(t('生まれる').map(e => [e.f['表題'], e.f['人']]), [['c・dが生まれる（A）', 'c, d, f, m'], ['xが生まれる（B）', 'x'], ['zが生まれる（のちに縁組でBへ）', 'z']]);
+  assert.deepEqual(t('亡くなる').map(e => e.f['人']), ['f, m']);   // 嫁いだ先の家で、一枚
+  assert.deepEqual(col('B'), ['xが生まれる（B）']);
+  assert.equal(col('A').length, 3);
+  const own = (y, who) => m.inColumn({ f: { 年: String(y), 人: who } }, '家:B');
+  assert.deepEqual([own(1, 'm'), own(2, 'm'), own(9, '知らない人')], [true, false, false]);
+});
 // このリポジトリは公開なので、筋書きの人や出来事は書かず、作り物で確かめる。
 test('その年の姿', () => {
   const m = new SagaModel({ 'GuildSim/docs/saga/people.tsv': '名\t生\t没\t列\t立場\tどんな人\t添え書き\n甲\t-10\t40\t列\t0:見習い/20:親方\tひと\t\n乙\t\t\t列\t\t\t\n' });
