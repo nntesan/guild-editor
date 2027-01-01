@@ -5,6 +5,7 @@ import { DIR } from './work.js';
 import { parseRoles } from './people.js';
 
 export const NOBLE = '王家と貴族';
+export const HOUSE = '家:';   // 人の名前に「:」は使えないので、並べる列の名前として人とぶつからない
 const SEASON = { 春: 3, 夏: 6, 秋: 9, 冬: 12 };
 
 const table = text => { if (!text) return []; const t = parseTsv(text); return rows(t).map(l => { const o = cellsByName(t, l); for (const k in o) o[k] = o[k].trim(); return o; }); };
@@ -16,23 +17,33 @@ export class SagaModel {
     const names = new Map(table(f['GuildSim/data/text/ja/name.tsv']).map(r => Object.values(r)).map(c => [c[0], c[1]]));
     const texts = new Map(table(f['GuildSim/data/text/ja/event.tsv']).map(r => Object.values(r)).map(c => [c[0], c[1]]));
     this.people = new Map();
+    this.homes = new Map();    // 貴族の名 → いつからどの家の人か（縁組と継承で移る）
     for (const r of table(f[DIR + 'people.tsv'])) {
       this.people.set(r['名'], { name: r['名'], born: num(r['生']), died: num(r['没']), lens: r['列'], who: r['どんな人'], note: r['添え書き'],
         roles: parseRoles(r['立場']) });
     }
     const nm = k => names.get(`named.${k}.name`) || k;
     const house = k => names.get(`houses.${k}.name`) || k;
-    const nobles = table(f['GuildSim/data/named.tsv']);
+    const nobles = table(f['GuildSim/data/named.tsv']), evs = table(f['GuildSim/data/named_events.tsv']);
+    this.houses = new Map();   // 家の列の名前（HOUSE＋キー）→ { id, name, who }
+    for (const k of new Set([...table(f['GuildSim/data/houses.tsv']).map(r => r['キー']), ...nobles.map(r => r['家'])].filter(Boolean))) {
+      this.houses.set(HOUSE + k, { id: HOUSE + k, name: house(k), who: [names.get(`houses.${k}.family`), names.get(`houses.${k}.desc`)].filter(Boolean).join('。') });
+    }
     for (const r of nobles) {
       const name = nm(r['キー']);
-      if (!this.people.has(name)) this.people.set(name, { name, noble: true, born: num(r['生']), died: num(r['没']), lens: NOBLE, who: names.get(`named.${r['キー']}.desc`) ?? '', note: '', roles: [{ from: -999, role: house(r['家']) + 'の人' }] });
+      this.homes.set(name, [{ from: -Infinity, house: r['入る'] === '縁組' ? '' : HOUSE + r['家'] }]);
+      if (!this.people.has(name)) this.people.set(name, { name, noble: true, born: num(r['生']), died: num(r['没']), lens: NOBLE, house: HOUSE + r['家'], who: names.get(`named.${r['キー']}.desc`) ?? '', note: '', roles: [{ from: -999, role: house(r['家']) + 'の人' }] });
     }
-    this.fixed = this.nobleEvents(table(f['GuildSim/data/named_events.tsv']), nobles, nm, house, texts);
+    for (const r of [...evs].sort((a, b) => num(a['年']) - num(b['年']))) {
+      if (!r['家'] || r['種'] !== '縁組' && r['種'] !== '継承') continue;
+      for (const k of [r['甲'], r['乙']]) if (k) this.homes.get(nm(k))?.push({ from: num(r['年']), house: HOUSE + r['家'] });
+    }
+    this.fixed = this.nobleEvents(evs, nobles, nm, house, texts);
   }
 
   /** 貴族の表から：年表の「話・縁組・継承」と、年ごとにまとめた生まれと死。 */
   nobleEvents(evs, nobles, nm, house, texts) {
-    const out = [];
+    const out = [], ofHouse = k => (k ? `（${house(k)}）` : '');
     evs.forEach((r, i) => {
       const y = num(r['年']);
       if (y === null || y < 0) return;
@@ -40,14 +51,31 @@ export class SagaModel {
       const title = r['種'] === '縁組' ? `${a}と${b}が結ばれる（${house(r['家'])}）`
         : r['種'] === '継承' ? `${a}が${house(r['家'])}を継ぐ`
         : (texts.get(`event.saga.${r['文']}`) ?? r['文']).replace(/\{a[^}]*\}/g, a).replace(/\{b[^}]*\}/g, b);
-      out.push({ path: `noble:${i}`, fixed: true, f: { 表題: title, 年: String(y), 月: r['月'], 列: NOBLE, 人: [a, b].filter(Boolean).join(', '), 柱: r['重さ'] === '3' ? 'はい' : '', 本文: '' } });
+      out.push({ path: `noble:${i}`, fixed: true, house: HOUSE + r['家'], f: { 表題: title, 年: String(y), 月: r['月'], 列: NOBLE, 人: [a, b].filter(Boolean).join(', '), 柱: r['重さ'] === '3' ? 'はい' : '', 本文: '' } });
     });
-    for (const [col, label] of [['生', '生まれる'], ['没', '亡くなる']]) {
-      const by = new Map();
-      for (const r of nobles) { const y = num(r[col]); if (y !== null && y >= 0) by.set(y, [...(by.get(y) ?? []), nm(r['キー'])]); }
-      for (const [y, ns] of by) out.push({ path: `noble:${col}${y}`, fixed: true, life: true, f: { 表題: `${ns.join('・')}が${label}`, 年: String(y), 列: NOBLE, 人: ns.join(', '), 本文: '' } });
+    // 生まれは両親ごと、死はそのときの家ごとに一枚
+    const by = new Map();
+    const put = (id, y, k, r) => { if (y === null || y < 0) return; if (!by.has(id)) by.set(id, { y, k, rs: [] }); by.get(id).rs.push(r); };
+    for (const r of nobles) {
+      const b = num(r['生']), d = num(r['没']), last = d === null ? '' : this.homeOf(nm(r['キー']), d).slice(HOUSE.length);
+      put(`生${b}-${[r['家'], r['父'], r['母'], ...(r['入る'] === '縁組' ? ['外'] : [])].join('-')}`, b, r['家'], r);
+      put(`没${d}-${last}`, d, last, r);
+    }
+    for (const [id, { y, k, rs }] of by) {
+      const born = id.startsWith('生'), out1 = born && rs[0]['入る'] === '縁組', ns = rs.map(r => nm(r['キー']));
+      const pa = born ? [['父', rs[0]['父']], ['母', rs[0]['母']]].filter(x => x[1]).map(([t, p]) => [t, nm(p)]) : [];
+      out.push({ path: `noble:${id}`, fixed: true, life: true, house: out1 ? '' : HOUSE + k, f: { 表題: `${ns.join('・')}が${born ? '生まれる' : '亡くなる'}${out1 ? `（のちに縁組で${house(k)}へ）` : ofHouse(k)}`, 年: String(y), 列: NOBLE, 人: [...ns, ...pa.map(x => x[1])].join(', '), 本文: pa.map(([t, n]) => `${t}：${n}`).join('\n') } });
     }
     return out;
+  }
+
+  /** その貴族が、その年にどの家の人か。貴族でなければ ''。嫁ぐ・継ぐ年は、移った先の家。 */
+  homeOf(name, year) { return this.homes.get(name)?.filter(h => h.from <= year).at(-1)?.house ?? ''; }
+
+  /** 並べた列（人の名前か、家）に、その出来事が入るか。家なら、家の出来事と、そのとき家の人が関わる出来事。 */
+  inColumn(e, col) {
+    if (!this.houses.has(col)) return involves(e, col);
+    return e.house === col || people(e.f).some(n => this.homeOf(n, num(e.f['年'])) === col);
   }
 
   /** その年の、その人の姿：{ age, role, known }。 */

@@ -2,7 +2,7 @@
 import * as store from '../store.js';
 import { GitHub } from '../github.js';
 import { SagaWork, EVENTS } from './work.js';
-import { SagaModel, byYear, covers, cell, involves, lanesAt, reorder, sameYear, spans, until, when } from './model.js';
+import { NOBLE, SagaModel, byYear, covers, cell, involves, lanesAt, reorder, sameYear, spans, until, when } from './model.js';
 import { WHO, formatRoles, parseRoles } from './people.js';
 import { BODY, VIEW, lensesOf, list, num, people, parseEvent } from './event.js';
 
@@ -184,11 +184,12 @@ function renderChips() {
   const none = model.lenses.length > 0 && !shownLenses().length;
   $('btn-big').setAttribute('aria-pressed', String(!!ui.big));
   $('chips').replaceChildren(
-    ...ui.people.map(n => el('button', { class: 'p', title: `${n}の列をはずす`, onclick: () => togglePerson(n), text: `${n} ×` })),
+    ...ui.people.map(n => el('button', { class: 'p', title: `${colName(n)}の列をはずす`, onclick: () => togglePerson(n), text: `${colName(n)} ×` })),
     ...(ui.people.length ? [el('button', { onclick: () => { ui.hidden = none ? [] : model.lenses.map(l => l.name); saveUi(); renderChips(); renderGrid(); }, text: none ? '立場の列も出す' : '人だけにする' })] : []),
     ...model.lenses.map(l => el('button', { 'aria-pressed': String(!ui.hidden.includes(l.name)), title: l.desc, onclick: () => toggle(l.name), text: l.name })));
 }
 
+const colName = n => model.houses.get(n)?.name ?? n;   // 並べる列は、人の名前か、家
 function togglePerson(n) {
   ui.people = ui.people.includes(n) ? ui.people.filter(x => x !== n) : [...ui.people, n];
   if (!ui.people.length && !shownLenses().length) ui.hidden = [];
@@ -269,21 +270,21 @@ function renderGrid() {
   const g = $('grid'), x = g.scrollLeft, row = y => g.querySelector(`tr[data-y="${y}"]`);
   const keep = topYear(), gapTop = (row(keep)?.offsetTop ?? 0) - g.scrollTop;   // 列や行の高さが変わっても、見ていた年を動かさない
   const evs = all().filter(shown), by = byYear(evs), lens = shownLenses();
-  const pSpan = ui.people.map(n => spans(evs.filter(e => involves(e, n)))), lSpan = lens.map(l => spans(evs.filter(e => lensesOf(e.f).includes(l.name))));
+  const pSpan = ui.people.map(n => spans(evs.filter(e => model.inColumn(e, n)))), lSpan = lens.map(l => spans(evs.filter(e => lensesOf(e.f).includes(l.name))));
   const cellOf = (ss, yr, attrs, age, cards) => { const n = lanesAt(ss, yr); return el('td', { ...attrs, style: n ? `--lanes:${n}` : null }, ss.filter(s => s.from === yr).map(band), age, withFins(cards, ss.filter(s => s.to === yr).map(fin))); };
   const ys = [...by.keys()], from = Math.min(FIRST, ...ys), to = Math.max(LAST, ...ys, ...[...pSpan, ...lSpan].flat().map(s => s.to));
   const body = [];
   for (let yr = from; yr <= to; yr++) {
     const es = by.get(yr) ?? [];
-    const persons = ui.people.map(n => ({ n, es: es.filter(e => involves(e, n)) }));
+    const persons = ui.people.map(n => ({ n, es: es.filter(e => model.inColumn(e, n)) }));
     const cells = lens.map(l => ({ l, items: cell(es, l.name) }));
     const gap = !persons.some(p => p.es.length) && !cells.some(c => c.items.length);
     body.push(el('tr', { class: gap ? 'gap' : null, 'data-y': yr }, el('th', { scope: 'row', text: yr }),
-      persons.map((p, i) => cellOf(pSpan[i], yr, { 'data-person': p.n }, p.es.length ? el('div', { class: 'age', text: model.at(p.n, yr).age }) : null, p.es.map(e => card(e, true)))),
+      persons.map((p, i) => cellOf(pSpan[i], yr, { 'data-person': p.n }, p.es.length && !model.houses.has(p.n) ? el('div', { class: 'age', text: model.at(p.n, yr).age }) : null, p.es.map(e => card(e, true)))),
       cells.map((c, i) => cellOf(lSpan[i], yr, { 'data-lens': c.l.name }, null, c.items.map(i => card(i.e, i.main, i.text))))));
   }
   g.replaceChildren(el('table', {}, el('thead', {}, el('tr', {}, el('th', { text: '年' }),
-    ui.people.map(n => el('th', { class: 'p' }, n, el('small', { text: lifespan(n) }))), lens.map(l => el('th', { text: l.name })))), el('tbody', {}, body)));
+    ui.people.map(n => el('th', { class: 'p' }, colName(n), el('small', { text: lifespan(n) }))), lens.map(l => el('th', { text: l.name })))), el('tbody', {}, body)));
   alignOrder();
   fitBands();
   g.scrollLeft = x;
@@ -369,13 +370,16 @@ function move(path, y, d) {
   return moving;
 }
 
+const houseBtn = h => (ui.people.includes(h.id) ? `${h.name}を列からはずす` : `${h.name}を家ごと並べる`);
 function whoCard(n, y) {
   const p = model.people.get(n), a = model.at(n, y);
+  const home = model.houses.get(model.homeOf(n, y));
   const list = all().filter(e => !e.life && involves(e, n)).sort((a, b) => num(a.f['年']) - num(b.f['年']));
   const on = ui.people.includes(n);
   return el('div', { class: 'who' }, el('b', { text: n }), `　${y}年に ${a.age}${p?.note ? `（${p.note}）` : ''}`,
     el('p', { text: a.role }), p?.who ? el('p', { text: p.who }) : null,
     el('button', { onclick: ev => { togglePerson(n); ev.target.textContent = ui.people.includes(n) ? '列からはずす' : '列に並べる'; }, text: on ? '列からはずす' : '列に並べる' }),
+    home ? el('button', { onclick: ev => { togglePerson(home.id); ev.target.textContent = houseBtn(home); }, text: houseBtn(home) }) : null,
     p?.noble ? null : el('button', { onclick: () => editPerson(n, y), text: p ? 'この人を直す' : '人の表に足す' }),
     el('div', { class: 'also' }, list.map(e => el('button', { onclick: () => { who = n; const keep = n; show(e.path); who = keep; }, disabled: e.path === open }, `${e.f['年']}年　${e.f['表題']}`))));
 }
@@ -450,6 +454,7 @@ async function wake() {
 }
 
 function create(year, lens, person) {
+  if (model.houses.has(person)) { lens = NOBLE; person = ''; }
   const y = Number.isFinite(year) ? year : FIRST;
   const path = `${EVENTS}${y < 0 ? 'm' + String(-y).padStart(2, '0') : String(y).padStart(3, '0')}-${Date.now().toString(36)}.md`;
   fresh = { path, f: { 表題: '', 年: String(y), 列: lens || (person && model.people.get(person)?.lens) || model.lenses[0]?.name || '', 人: person ?? '', 状態: '案', [BODY]: '' } };
@@ -540,16 +545,20 @@ async function remove(path, b) {
 
 // ───────── 人を並べる ─────────
 
-/** 人の一覧を、立場（列）ごとに分けて。貴族は最後。sub＝名前の下に出す一言。 */
-function peopleGroups(q, isOn, toggle, sub) {
-  const hit = p => !q || [p.name, p.who, p.lens, ...p.roles.map(r => r.role)].some(s => (s ?? '').includes(q));
+/** 人の一覧を、立場（列）ごとに分けて。貴族は家ごとに、最後。sub＝名前の下に出す一言。whole＝家そのものも選べるようにする。 */
+function peopleGroups(q, isOn, toggle, sub, whole) {
+  const homeOf = p => model.houses.get(p.house);
+  const hit = p => !q || [p.name, p.who, p.lens, homeOf(p)?.name, homeOf(p)?.who, ...p.roles.map(r => r.role)].some(s => (s ?? '').includes(q));
   const ps = [...model.people.values()].filter(hit);
   const group = (title, list) => list.length ? [el('h3', { text: title }), ...list.map(p => el('label', {}, el('input', { type: 'checkbox', checked: isOn(p.name), onchange: () => toggle(p.name) }), el('span', {}, p.name, el('small', { text: sub(p) }))))] : [];
-  return [...model.lenses.flatMap(l => group(l.name, ps.filter(p => p.lens === l.name && !p.noble))), ...group('貴族（ゲームの表から）', ps.filter(p => p.noble))];
+  const houses = whole ? [...model.houses.values()].filter(h => !q || ['家', h.name, h.who].some(s => s.includes(q))) : [];
+  return [...(houses.length ? [el('h3', { text: '貴族の家（家の人の出来事を、一つの列にまとめる）' }), el('div', { class: 'toggles' }, houses.map(h => el('button', { type: 'button', title: h.who, 'aria-pressed': String(isOn(h.id)), onclick: ev => { toggle(h.id); ev.currentTarget.setAttribute('aria-pressed', String(isOn(h.id))); }, text: h.name })))] : []),
+    ...model.lenses.flatMap(l => group(l.name, ps.filter(p => p.lens === l.name && !p.noble))),
+    ...[...model.houses.values()].flatMap(h => group(`${h.name}（ゲームの表から）`, ps.filter(p => p.noble && homeOf(p) === h)))];
 }
 
 function renderPeople() {
-  $('people-list').replaceChildren(...peopleGroups($('people-q').value.trim(), n => ui.people.includes(n), togglePerson, p => [p.roles.at(-1)?.role, lifespan(p.name)].filter(Boolean).join('　')));
+  $('people-list').replaceChildren(...peopleGroups($('people-q').value.trim(), n => ui.people.includes(n), togglePerson, p => [p.roles.at(-1)?.role, lifespan(p.name)].filter(Boolean).join('　'), true));
 }
 
 // ───────── 人を直す・足す ─────────
